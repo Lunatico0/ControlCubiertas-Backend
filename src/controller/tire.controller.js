@@ -3,6 +3,7 @@ import { getTenantStatuses } from '../services/company.service.js';
 import { roleOf } from '../utils/statuses.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { httpError } from '../utils/httpError.js';
+import { actorDe } from '../utils/actor.js';
 
 // Valida que un status pertenezca a los estados configurados del tenant (reemplaza al enum
 // fijo que se removió del modelo). Devuelve un mensaje de error o null si es válido.
@@ -45,7 +46,7 @@ class TireController {
       const bad = await invalidStatus(req.auth.tenantId, req.body.status);
       if (bad) return res.status(400).json({ message: bad });
       await assertTireCodeUnique(req.db, req.body.code);
-      const tire = await TireService.createTire(req.db, req.body);
+      const tire = await TireService.createTire(req.db, req.body, actorDe(req));
       // receiptNumber NO es un path del schema, así que hay que sumarlo a mano: serializar el
       // documento pelado lo perdería y el front no tendría con qué imprimir el comprobante.
       res.status(201).json({ ...tire.toObject(), receiptNumber: tire.receiptNumber });
@@ -69,7 +70,7 @@ class TireController {
 
     // Los estados viajan al servicio: el guard de cubierta montada (S4) razona por ROL.
     const statuses = await getTenantStatuses(req.auth.tenantId);
-    const result = await TireService.updateTireStatus(req.db, id, status, orderNumber, receiptNumber, statuses);
+    const result = await TireService.updateTireStatus(req.db, id, status, orderNumber, receiptNumber, statuses, actorDe(req));
     res.status(200).json({
       message: `Estado actualizado de "${result.previousStatus}" a "${status}".`,
       tire: result.tire,
@@ -93,7 +94,7 @@ class TireController {
       return res.status(409).json({ message: 'La cubierta está "A recapar": recapala antes de asignarla a un vehículo.' });
     }
 
-    const tire = await TireService.assignVehicle(req.db, id, vehicle, kmAlta, orderNumber, receiptNumber, position);
+    const tire = await TireService.assignVehicle(req.db, id, vehicle, kmAlta, orderNumber, receiptNumber, position, actorDe(req));
     res.status(200).json({ message: 'Cubierta asignada correctamente', tire, receiptNumber: tire.receiptNumber });
   });
 
@@ -105,7 +106,7 @@ class TireController {
       return res.status(400).json({ message: 'Kilómetros de baja (kmBaja) requeridos.' });
     }
 
-    const result = await TireService.unassignVehicle(req.db, id, kmBaja, orderNumber, receiptNumber);
+    const result = await TireService.unassignVehicle(req.db, id, kmBaja, orderNumber, receiptNumber, actorDe(req));
     res.status(200).json({
       message: 'Cubierta desasignada con éxito.',
       ...result
@@ -118,7 +119,7 @@ class TireController {
     // comprobante o escriba la entrada de corrección. Antes el 400 llegaba del índice único,
     // con el número ya quemado y una "Corrección-Alta" fantasma en el historial.
     await assertTireCodeUnique(req.db, req.body?.form?.code, id);
-    const result = await TireService.correctData(req.db, id, req.body);
+    const result = await TireService.correctData(req.db, id, req.body, actorDe(req));
     res.status(200).json({ message: 'Corrección registrada con éxito.', ...result });
   });
 
@@ -155,7 +156,7 @@ class TireController {
       if (bad) throw httpError(bad, 400, 'status');
     }
 
-    const { tire, ...rest } = await TireService.correctHistoryEntry(req.db, id, historyId, req.body);
+    const { tire, ...rest } = await TireService.correctHistoryEntry(req.db, id, historyId, req.body, actorDe(req));
 
     res.status(200).json({ message: 'Historial actualizado correctamente.', tire, ...rest });
   });
@@ -167,7 +168,7 @@ class TireController {
     // Los estados del tenant viajan al servicio: el estado de reversión se resuelve por ROL,
     // nunca por nombre (un tenant puede llamar "0 km" a su estado inicial).
     const statuses = await getTenantStatuses(req.auth.tenantId);
-    const { tire, newEntry, correctedEntryId, receiptNumber } = await TireService.undoHistoryEntry(req.db, id, historyId, formData, statuses);
+    const { tire, newEntry, correctedEntryId, receiptNumber } = await TireService.undoHistoryEntry(req.db, id, historyId, formData, statuses, actorDe(req));
 
     res.status(200).json({
       message: 'Entrada de historial deshecha correctamente.', tire, newEntry, correctedEntryId, receiptNumber

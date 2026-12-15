@@ -12,4 +12,8 @@ export function actorDe(req) {
   return auth.name ? { id: String(auth.userId), name: auth.name } : { id: String(auth.userId) };
 }
 
+// Fragmento para esparcir en la entrada de History: `...conAutor(actor)`. Sin actor no agrega el
+// campo (queda ausente, "Sin registro"), en vez de guardar un `user: null` que no es un autor.
+export const conAutor = (actor) => (actor ? { user: actor } : {});
+
 export default actorDe;

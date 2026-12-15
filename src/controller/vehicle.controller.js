@@ -1,4 +1,5 @@
 import { addHistoryEntry } from '../utils/utils.js';
+import { actorDe, conAutor } from '../utils/actor.js';
 import { buildVehiclePositions, generatePositions } from '../utils/axles.js';
 import { plateMatcher, assertValidPlate } from '../utils/plate.js';
 import { getTenantPlateFormats } from '../services/company.service.js';
@@ -174,6 +175,7 @@ class VehicleController {
               vehicle: newVehicle._id,
               kmAlta: tire.kilometers,
               status: tire.status,
+              ...conAutor(actorDe(req)),
             });
 
             await tire.save();
@@ -242,6 +244,7 @@ class VehicleController {
             vehicle: null,
             km: tire.kilometers,
             status: tire.status,
+            ...conAutor(actorDe(req)),
           });
           await tire.save();
         }
@@ -268,6 +271,7 @@ class VehicleController {
             vehicle: id || null,
             kmAlta: tire.kilometers,
             status: tire.status,
+            ...conAutor(actorDe(req)),
           });
           await tire.save();
         }

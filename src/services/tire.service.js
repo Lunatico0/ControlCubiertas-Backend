@@ -4,6 +4,7 @@ import { reconcileTireVehicleLinks } from '../utils/vehicleTires.js';
 import { generatePositions } from '../utils/axles.js';
 import { httpError } from '../utils/httpError.js';
 import { reservarNumeroComprobante } from '../utils/receipt.js';
+import { conAutor } from '../utils/actor.js';
 
 // Los modelos llegan por `db` (inyectado por el middleware attachDb) en vez de importarse
 // globalmente. Esto habilita DB-per-tenant: el mismo service opera sobre la conexión del
@@ -73,7 +74,7 @@ class TireService {
     return vehicle;
   }
 
-  async createTire(db, data) {
+  async createTire(db, data, actor = null) {
     const {
       status,
       code,
@@ -118,7 +119,8 @@ class TireService {
       date: entryDate,
       type: 'Alta',
       orderNumber: orderNumber || null,
-      receiptNumber: numero
+      receiptNumber: numero,
+      ...conAutor(actor)
     });
 
     if (vehicle) {
@@ -130,7 +132,7 @@ class TireService {
     return newTire;
   }
 
-  async assignVehicle(db, tireId, vehicleId, kmAlta, orderNumber, receiptNumber, position) {
+  async assignVehicle(db, tireId, vehicleId, kmAlta, orderNumber, receiptNumber, position, actor = null) {
     const tire = await this.getDocById(db, tireId);
     const vehicle = await this.findVehicleById(db, vehicleId);
 
@@ -159,7 +161,8 @@ class TireService {
       position: position || null,
       kmAlta,
       orderNumber: orderNumber || null,
-      receiptNumber: numero
+      receiptNumber: numero,
+      ...conAutor(actor)
     });
 
     await vehicle.save();
@@ -169,7 +172,7 @@ class TireService {
     return tire;
   }
 
-  async unassignVehicle(db, tireId, kmBaja, orderNumber, receiptNumber) {
+  async unassignVehicle(db, tireId, kmBaja, orderNumber, receiptNumber, actor = null) {
     const tire = await this.getDocById(db, tireId);
     const vehicle = await this.findVehicleById(db, tire.vehicle);
 
@@ -208,7 +211,8 @@ class TireService {
       kmAlta,
       vehicle: null,
       orderNumber: orderNumber || null,
-      receiptNumber: numero
+      receiptNumber: numero,
+      ...conAutor(actor)
     });
 
     const updatedHistory = await db.History.find({ tire: tireId }).sort({ date: 1 });
@@ -228,7 +232,7 @@ class TireService {
     };
   }
 
-  async updateTireStatus(db, tireId, status, orderNumber, receiptNumber, statuses = []) {
+  async updateTireStatus(db, tireId, status, orderNumber, receiptNumber, statuses = [], actor = null) {
     const tire = await this.getDocById(db, tireId);
     const previousStatus = tire.status;
 
@@ -250,14 +254,15 @@ class TireService {
       vehicle: tire.vehicle,
       status,
       orderNumber: orderNumber || null,
-      receiptNumber: numero
+      receiptNumber: numero,
+      ...conAutor(actor)
     });
 
     await tire.save();
     return { tire, previousStatus, receiptNumber: numero };
   }
 
-  async correctData(db, tireId, data) {
+  async correctData(db, tireId, data, actor = null) {
     const tire = await this.getDocById(db, tireId);
     const allowedFields = ['serialNumber', 'code', 'size', 'brand', 'pattern'];
     // La ruta todavía no tiene schema Zod: sin este guard, un body sin `form` tiraba un
@@ -316,7 +321,8 @@ class TireService {
       reason,
       orderNumber: orderNumber || null,
       flag: true,
-      receiptNumber: numero
+      receiptNumber: numero,
+      ...conAutor(actor)
     });
 
     await tire.populate('vehicle');
@@ -330,7 +336,7 @@ class TireService {
     };
   }
 
-  async correctHistoryEntry(db, tireId, historyId, updates) {
+  async correctHistoryEntry(db, tireId, historyId, updates, actor = null) {
     const tire = await this.getDocById(db, tireId);
     const original = await db.History.findById(historyId).populate('vehicle').populate('corrects');
     // El guard va ACÁ y no veinte líneas más abajo: ahí ya se había leído original.orderNumber
@@ -451,7 +457,8 @@ class TireService {
       position: vehiculoEditado ? null : (clone.position ?? null),
       corrects: original._id,
       km: kmFinal, // usa el valor calculado arriba
-      receiptNumber
+      receiptNumber,
+      ...conAutor(actor)
     };
 
     await db.History.create(newEntry);
@@ -472,7 +479,7 @@ class TireService {
     };
   };
 
-  async undoHistoryEntry(db, tireId, historyId, formData, statuses = []) {
+  async undoHistoryEntry(db, tireId, historyId, formData, statuses = [], actor = null) {
     const { orderNumber } = formData;
 
     const tire = await this.getDocById(db, tireId);
@@ -534,7 +541,7 @@ class TireService {
     original.reason = reasonOriginal;
     await original.save();
 
-    const newEntry = { ...reversion.newEntry, receiptNumber };
+    const newEntry = { ...reversion.newEntry, receiptNumber, ...conAutor(actor) };
     await db.History.create(newEntry);
 
     // Recalcular estado final. Sin vehículo (o con otro) la posición se limpia (S7).
