@@ -55,6 +55,8 @@ describe('Vehículo con ejes + GET /api/vehicles/:id/positions', () => {
     const e2de = posRes.body.positions.find((p) => p.code === 'E2-DE');
     expect(e2de.tire).toBeTruthy();
     expect(e2de.tire.code).toBe(500);
+    // S12: la medida de la cubierta montada viaja con la posición
+    expect(e2de.tire.size).toBe('S');
 
     const e1i = posRes.body.positions.find((p) => p.code === 'E1-I');
     expect(e1i.tire).toBeNull();

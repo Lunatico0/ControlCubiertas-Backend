@@ -3,7 +3,7 @@ import VehicleController from '../controller/vehicle.controller.js';
 import { validateVehicleExists } from '../middleware/vehicleExists.js';
 import vehicleController from '../controller/vehicle.controller.js';
 import { validate } from '../middleware/validate.js';
-import { createVehicleSchema, updateAxlesSchema, updateVehicleServiceSchema, createVehicleTypeSchema, updateVehicleDetailsSchema, updateVehicleTiresSchema } from '../validators/vehicle.validator.js';
+import { createVehicleSchema, updateAxlesSchema, updateVehicleServiceSchema, createVehicleTypeSchema, updateVehicleDetailsSchema, updateVehicleTiresSchema, updateVehicleKmSchema } from '../validators/vehicle.validator.js';
 
 const router = express.Router();
 
@@ -142,6 +142,36 @@ router.patch('/:id/axles', validate(updateAxlesSchema), VehicleController.update
  *       404:
  *         description: Vehículo no encontrado
  */
+/**
+ * @swagger
+ * /api/vehicles/{id}/kilometers:
+ *   patch:
+ *     summary: Registrar los km del vehículo (bajarlos: solo admin y con motivo)
+ *     tags: [Vehículos]
+ *     responses:
+ *       200:
+ *         description: Vehículo actualizado
+ *       400:
+ *         description: Km inválidos o falta el motivo al bajar
+ *       403:
+ *         description: Solo un administrador puede bajar los km
+ */
+router.patch('/:id/kilometers', validate(updateVehicleKmSchema), validateVehicleExists, VehicleController.setKilometers);
+
+/**
+ * @swagger
+ * /api/vehicles/{id}/history:
+ *   get:
+ *     summary: Historial del vehículo (alta, edición, ejes, servicio, km), del más nuevo al más viejo
+ *     tags: [Vehículos]
+ *     responses:
+ *       200:
+ *         description: Lista de entradas
+ *       404:
+ *         description: Vehículo no encontrado
+ */
+router.get('/:id/history', validateVehicleExists, VehicleController.getHistory);
+
 router.patch('/:id/service', validate(updateVehicleServiceSchema), VehicleController.setService);
 
 /**

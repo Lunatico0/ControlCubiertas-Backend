@@ -32,6 +32,7 @@ describe('tenantConnections — DB-per-tenant', () => {
       'ReceiptCounter',
       'Tire',
       'Vehicle',
+      'VehicleHistory',
       'VehicleType',
     ]);
   });

@@ -26,6 +26,15 @@ export const plateMatcher = (value) => {
   return { $regex: new RegExp(`^[^A-Z0-9]*${cuerpo}[^A-Z0-9]*$`, 'i') };
 };
 
+// Regex para BUSCAR por patente a medida que se tipea (S10): sin anclar, así matchea parcial, y
+// tolerante a separadores. "ab 123 cd" y "AB-123-CD" encuentran "AB123CD". Null si el texto no
+// trae letras ni números (el llamador cae a la búsqueda cruda).
+export const plateSearchRegex = (value) => {
+  const canonica = normalizePlate(value);
+  if (!canonica) return null;
+  return new RegExp(canonica.split('').map(escapar).join('[^A-Z0-9]*'), 'i');
+};
+
 // Formatos de patente vigentes en Argentina, escritos con la convención de máscara del panel:
 // A = letra, 0 = dígito. Es el DEFAULT del tenant, no una regla del sistema.
 export const PLATE_FORMATS_AR = [

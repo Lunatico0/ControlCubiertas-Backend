@@ -24,6 +24,7 @@ describe('registerModels(conn)', () => {
       'ReceiptCounter',
       'Tire',
       'Vehicle',
+      'VehicleHistory',
       'VehicleType',
     ]);
   });

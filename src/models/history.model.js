@@ -21,6 +21,15 @@ const historyUserSchema = new mongoose.Schema({
   name: { type: String },
 }, { _id: false, id: false });
 
+// Copia de los datos de recapadora al momento del movimiento (Q2). Misma forma que Tire.recapado.
+const recapadoSchema = new mongoose.Schema({
+  proveedor: String,
+  enviadaEl: Date,
+  costoEstimado: Number,
+  costoReal: Number,
+  terminadaEl: Date,
+}, { _id: false });
+
 export const historySchema = new mongoose.Schema({
   tire: {
     type: mongoose.Schema.Types.ObjectId,
@@ -52,6 +61,14 @@ export const historySchema = new mongoose.Schema({
   // entrada la corrige se sabe por el `corrects` de la otra, no por reetiquetarla.
   correctedAt: { type: Date },
   receiptNumber: { type: String, default: "0000-00000000" },
+
+  recapado: { type: recapadoSchema, default: undefined },
+  // Q3/D5: la cubierta volvió de recapar a un nivel por encima del siguiente (el motivo va en `reason`).
+  saltoNivel: { type: Boolean, default: undefined },
+  // Q7: entrada fantasma. No se borra: se anula, y no cuenta para el historial ni el estado.
+  anulada: { type: Boolean, default: undefined },
+  anuladaMotivo: String,
+  anuladaEl: Date,
 
   // 🔁 Campo nuevo para rastrear entradas corregidas
   corrects: {

@@ -98,12 +98,25 @@ export const fechaNoFuturaSchema = fechaNoFutura;
 // el cliente no lo manda (ver reservarNumeroComprobante).
 const referenciaOpcional = z.string().nullish();
 
+const costo = z.number().min(0, 'El costo no puede ser negativo');
+
 export const updateTireStatusSchema = z.object({
   // La pertenencia al set de estados del tenant la valida el controlador (es configurable
   // por empresa); acá solo la forma.
   status: z.string().min(1, 'El estado es obligatorio'),
   orderNumber: numeroDeOrden,
   receiptNumber: referenciaOpcional,
+  // Motivo del salto de nivel de recapado (Q3). Lo exige el service solo cuando hay salto.
+  reason: z.string().nullish(),
+  // Q2: datos del envío a recapadora. Solo se usan si el estado destino es del rol 'recap'.
+  recapado: z.object({
+    proveedor: z.string().trim().optional(),
+    enviadaEl: z.string().transform(anclarDiaSuelto)
+      .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Fecha inválida').optional(),
+    costoEstimado: costo.optional(),
+  }).optional(),
+  // Q2: costo final al salir de recapar. Solo se usa si la cubierta venía del rol 'recap'.
+  costoReal: costo.optional(),
 });
 
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Identificador inválido');
@@ -133,7 +146,8 @@ export const correctTireSchema = z.object({
     brand: z.string().min(1).optional(),
     pattern: z.string().min(1).optional(),
     reason: z.string().nullish(),
-    date: z.union([z.string(), z.date()]).nullish(),
+    // Un día suelto se ancla al mediodía UTC, igual que el alta (Bug 2).
+    date: z.union([z.string(), z.date()]).transform(anclarDiaSuelto).nullish(),
     orderNumber: numeroDeOrden,
     receiptNumber: referenciaOpcional,
   }, { error: 'Falta el bloque "form" con los datos de la corrección' }),

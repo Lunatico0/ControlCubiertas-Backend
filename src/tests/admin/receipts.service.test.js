@@ -81,4 +81,37 @@ describe('receipts.service (histórico de comprobantes del tenant)', () => {
     expect(p2.items).toHaveLength(1);
     expect(p2.items[0].numero).toBe('0001-00000001');
   });
+
+  it('S10: la patente tal como se ve ("ab 123 cd", "AB-123-CD") encuentra la canónica', async () => {
+    for (const q of ['ab 123 cd', 'AB-123-CD', 'AB 123']) {
+      expect((await getTenantReceipts('tenant_receipts', { q })).items.map((c) => c.numero)).toEqual(['0001-00000002']);
+    }
+  });
+
+  it('A4 + A12: Desasignación muestra fromVehicle y position; orden estable por _id', async () => {
+    const { Tire, Vehicle, History } = getTenantDb('tenant_receipts_a4').models;
+    const veh = await Vehicle.create({ brand: 'Volvo', mobile: 'M09', licensePlate: 'ZZ999YY', tires: [] });
+    const t = await Tire.create({ status: 'Nueva', code: 31, brand: 'Fate', pattern: 'F', size: 'S', serialNumber: 'FA-31' });
+    const fecha = new Date('2026-05-01');
+    const a = await History.create({ tire: t._id, type: 'Asignación', receiptNumber: '0001-00000020', date: fecha, vehicle: veh._id, position: 'E1-I', km: 0 });
+    const d = await History.create({ tire: t._id, type: 'Desasignación', receiptNumber: '0001-00000021', date: fecha, vehicle: null, fromVehicle: veh._id, position: 'E1-I', km: 100 });
+    const { items } = await getTenantReceipts('tenant_receipts_a4');
+    // misma fecha: gana el _id más nuevo
+    expect(items.map((c) => c.id)).toEqual([String(d._id), String(a._id)]);
+    expect(items[0].patente).toBeNull();
+    expect(items[0].fromVehicle).toMatchObject({ licensePlate: 'ZZ999YY', mobile: 'M09', brand: 'Volvo' });
+    expect(items[0].position).toBe('E1-I');
+    expect(items[1].vehicle).toMatchObject({ licensePlate: 'ZZ999YY', mobile: 'M09', brand: 'Volvo' });
+    expect(items[1].fromVehicle).toBeNull();
+  });
+
+  it('excluye las entradas anuladas', async () => {
+    const { Tire, History } = getTenantDb('tenant_receipts_anul').models;
+    const t = await Tire.create({ status: 'Nueva', code: 41, brand: 'F', pattern: 'F', size: 'S', serialNumber: 'F-41' });
+    await History.create({ tire: t._id, type: 'Alta', receiptNumber: '0001-00000030', date: new Date('2026-06-01') });
+    await History.create({ tire: t._id, type: 'Estado', receiptNumber: '0001-00000031', date: new Date('2026-06-02'), anulada: true });
+    const { items, total } = await getTenantReceipts('tenant_receipts_anul');
+    expect(total).toBe(1);
+    expect(items.map((c) => c.numero)).toEqual(['0001-00000030']);
+  });
 });

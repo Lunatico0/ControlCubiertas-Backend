@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { toCorrectionType, recalculateTireState, updateTireFromState, addHistoryEntry, idOf } from '../utils/utils.js';
 import { nameByRole, roleOf } from '../utils/statuses.js';
 import { reconcileTireVehicleLinks } from '../utils/vehicleTires.js';
@@ -5,6 +6,22 @@ import { generatePositions } from '../utils/axles.js';
 import { httpError } from '../utils/httpError.js';
 import { reservarNumeroComprobante } from '../utils/receipt.js';
 import { conAutor } from '../utils/actor.js';
+import { SIN_ANULADAS } from '../utils/historyFilters.js';
+
+// Fecha de hoy (YYYY-MM-DD) en hora de Argentina: a las 22:00 locales el día UTC ya es el siguiente.
+const hoyArgentina = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+
+// El odómetro cargado no puede ser menor que el último registrado del vehículo (es-AR en el mensaje).
+const assertOdometroNoMenor = (km, kmVehiculo, field) => {
+  const ultimo = kmVehiculo || 0;
+  if (km < ultimo) {
+    throw httpError(
+      `El odómetro (${km.toLocaleString('es-AR')} km) no puede ser menor que el último registrado del vehículo (${ultimo.toLocaleString('es-AR')} km).`,
+      400,
+      field,
+    );
+  }
+};
 
 // Los modelos llegan por `db` (inyectado por el middleware attachDb) en vez de importarse
 // globalmente. Esto habilita DB-per-tenant: el mismo service opera sobre la conexión del
@@ -32,7 +49,7 @@ class TireService {
     const maxLevel = {};
     if (ladderNames.length) {
       const entries = await db.History
-        .find({ status: { $in: ladderNames } })
+        .find({ status: { $in: ladderNames }, ...SIN_ANULADAS })
         .select('tire status')
         .lean();
       for (const h of entries) {
@@ -54,7 +71,7 @@ class TireService {
     if (!tire) throw httpError('Cubierta no encontrada', 404);
 
     const history = await db.History
-      .find({ tire: id })
+      .find({ tire: id, ...SIN_ANULADAS })
       .populate('vehicle')
       .populate('corrects')
       .sort({ date: 1 });
@@ -146,12 +163,17 @@ class TireService {
       if (occupied) throw httpError(`La posición ${position} ya está ocupada en este vehículo`, 409);
     }
 
+    // El odómetro del vehículo nunca retrocede por acá. Va ANTES de reservar el número: un
+    // rechazo no puede quemar un comprobante.
+    assertOdometroNoMenor(kmAlta, vehicle.kilometers, 'kmAlta');
+
     tire.vehicle = vehicleId;
     tire.position = position || null;
     vehicle.tires.push(tire._id);
+    vehicle.kilometers = Math.max(vehicle.kilometers || 0, kmAlta);
 
-    // Después de los guards de posición ocupada / cubierta ya asignada: si alguno rebota, el
-    // correlativo queda intacto.
+    // Después de los guards de posición ocupada / cubierta ya asignada / odómetro: si alguno
+    // rebota, el correlativo queda intacto.
     const numero = await reservarNumeroComprobante(db, receiptNumber);
 
     await addHistoryEntry(db.History, tire._id, {
@@ -177,7 +199,7 @@ class TireService {
     const vehicle = await this.findVehicleById(db, tire.vehicle);
 
     const history = await db.History
-      .find({ tire: tireId })
+      .find({ tire: tireId, ...SIN_ANULADAS })
       .sort({ date: 1 });
 
     const currentState = recalculateTireState(history);
@@ -195,33 +217,68 @@ class TireService {
         'kmBaja',
       );
     }
+    // Tampoco puede ser menor que el último odómetro registrado del vehículo.
+    assertOdometroNoMenor(kmBaja, vehicle.kilometers, 'kmBaja');
 
-    // Recién acá, pasado el control de kilometraje: es justo el rechazo que quemaba números.
-    const numero = await reservarNumeroComprobante(db, receiptNumber);
+    // Estado previo, para compensar si algo falla después de guardar.
+    const previo = {
+      vehicle: idOf(tire.vehicle),
+      position: tire.position ?? null,
+      kilometers: tire.kilometers,
+      status: tire.status,
+      vehicleTires: [...vehicle.tires],
+      vehicleKm: vehicle.kilometers,
+    };
 
-    tire.vehicle = null;
-    tire.position = null; // al bajar del vehículo, la cubierta deja su posición libre
-    tire.kilometers += kmRecorridos;
-
-    await addHistoryEntry(db.History, tire._id, {
+    // La entrada se arma en memoria para calcular el estado final SIN escribirla todavía.
+    const datosEntrada = {
       type: 'Desasignación',
       status: tire.status,
       kmBaja,
       km: kmRecorridos,
       kmAlta,
       vehicle: null,
+      fromVehicle: previo.vehicle,
+      position: previo.position,
       orderNumber: orderNumber || null,
-      receiptNumber: numero,
-      ...conAutor(actor)
-    });
+    };
+    const simulada = { ...datosEntrada, _id: new mongoose.Types.ObjectId(), date: new Date(), tire: tire._id };
+    const finalState = recalculateTireState([...history, simulada]);
 
-    const updatedHistory = await db.History.find({ tire: tireId }).sort({ date: 1 });
-    const finalState = recalculateTireState(updatedHistory);
+    tire.vehicle = null;
+    tire.position = null; // al bajar del vehículo, la cubierta deja su posición libre
+    tire.kilometers += kmRecorridos;
     updateTireFromState(tire, finalState);
 
-    vehicle.tires = vehicle.tires.filter(tid => tid.toString() !== tireId);
-    await vehicle.save();
-    await tire.save();
+    vehicle.tires = vehicle.tires.filter(tid => tid.toString() !== String(tireId));
+    vehicle.kilometers = Math.max(vehicle.kilometers || 0, kmBaja);
+
+    let numero;
+
+    // Todo o nada: cubierta y vehículo se guardan PRIMERO; recién después se reserva el número y
+    // se escribe la entrada. Si algo de eso falla se restaura lo guardado y se relanza, para no
+    // dejar una Desasignación huérfana ni un correlativo quemado con la cubierta todavía montada.
+    try {
+      await tire.save();
+      await vehicle.save();
+      numero = await reservarNumeroComprobante(db, receiptNumber);
+      await addHistoryEntry(db.History, tire._id, {
+        ...datosEntrada,
+        receiptNumber: numero,
+        ...conAutor(actor)
+      });
+    } catch (error) {
+      tire.vehicle = previo.vehicle;
+      tire.position = previo.position;
+      tire.kilometers = previo.kilometers;
+      tire.status = previo.status;
+      vehicle.tires = previo.vehicleTires;
+      vehicle.kilometers = previo.vehicleKm;
+      // Compensación de mejor esfuerzo: si también falla, el error que se relanza es el original.
+      await tire.save().catch(() => {});
+      await vehicle.save().catch(() => {});
+      throw error;
+    }
 
     return {
       tire,
@@ -232,20 +289,46 @@ class TireService {
     };
   }
 
-  async updateTireStatus(db, tireId, status, orderNumber, receiptNumber, statuses = [], actor = null) {
+  async updateTireStatus(db, tireId, status, orderNumber, receiptNumber, statuses = [], actor = null, extra = {}) {
     const tire = await this.getDocById(db, tireId);
     const previousStatus = tire.status;
+    const { recapado, costoReal, reason } = extra;
 
     // S4: una cubierta montada no puede irse a recapar ni darse de baja: quedaría ocupando una
     // posición del camión sin estar ahí. Por ROL del tenant, nunca por nombre de estado.
     // Va ANTES de reservar el número, para que el rechazo no queme un comprobante.
     const rolDestino = roleOf(statuses, status);
+    const rolActual = roleOf(statuses, previousStatus);
     if (tire.vehicle && (rolDestino === 'recap' || rolDestino === 'discard')) {
       const para = rolDestino === 'recap' ? 'enviarla a recapar' : 'darla de baja';
       throw httpError(`La cubierta está montada en un vehículo. Desmontala primero para ${para}.`, 409, 'status');
     }
 
+    // Q3/D5: al volver de recapar a un nivel (estado 'stock') se valida contra el historial.
+    // También antes de reservar el número.
+    const motivo = typeof reason === 'string' ? reason.trim() : '';
+    let saltoNivel = false;
+    if (rolActual === 'recap' && rolDestino === 'stock') {
+      saltoNivel = await this.validarNivelDeRecapado(db, tire._id, status, statuses, motivo);
+    }
+
     tire.status = status;
+
+    // Q2: datos de la recapadora, sin estado nuevo. Al entrar al rol recap se arma el bloque;
+    // al salir se completa con el costo real y la fecha de fin.
+    if (rolDestino === 'recap') {
+      tire.recapado = {
+        ...(recapado?.proveedor ? { proveedor: recapado.proveedor } : {}),
+        enviadaEl: new Date(recapado?.enviadaEl ?? `${hoyArgentina()}T12:00:00.000Z`),
+        ...(recapado?.costoEstimado !== undefined ? { costoEstimado: recapado.costoEstimado } : {}),
+      };
+    } else if (rolActual === 'recap' && (tire.recapado || costoReal !== undefined)) {
+      tire.recapado = {
+        ...(tire.recapado?.toObject?.() ?? {}),
+        ...(costoReal !== undefined ? { costoReal } : {}),
+        terminadaEl: new Date(),
+      };
+    }
 
     const numero = await reservarNumeroComprobante(db, receiptNumber);
 
@@ -255,11 +338,40 @@ class TireService {
       status,
       orderNumber: orderNumber || null,
       receiptNumber: numero,
+      ...(tire.recapado && (rolDestino === 'recap' || rolActual === 'recap')
+        ? { recapado: tire.recapado.toObject() } : {}),
+      ...(motivo ? { reason: motivo } : {}),
+      ...(saltoNivel ? { saltoNivel: true } : {}),
       ...conAutor(actor)
     });
 
     await tire.save();
     return { tire, previousStatus, receiptNumber: numero };
+  }
+
+  // Los niveles de recapado son los estados 'stock' en el orden del tenant. Devuelve true si el
+  // destino saltea niveles (y hay motivo); lanza si el destino ya fue alcanzado o falta el motivo.
+  async validarNivelDeRecapado(db, tireId, destino, statuses, motivo) {
+    const niveles = statuses.filter((s) => s.role === 'stock').map((s) => s.name);
+    const indiceDestino = niveles.indexOf(destino);
+
+    const historia = await db.History.find({ tire: tireId, ...SIN_ANULADAS }).select('status corrects').lean();
+    // Una entrada corregida o deshecha ya no vale: la reemplaza la que la corrige.
+    const reemplazadas = new Set(historia.filter((h) => h.corrects).map((h) => String(h.corrects)));
+    let alcanzado = -1;
+    for (const h of historia) {
+      if (reemplazadas.has(String(h._id))) continue;
+      alcanzado = Math.max(alcanzado, niveles.indexOf(h.status));
+    }
+
+    if (indiceDestino <= alcanzado) {
+      throw httpError(`El nivel de recapado "${destino}" ya fue alcanzado por esta cubierta.`, 400, 'status');
+    }
+    if (indiceDestino > alcanzado + 1) {
+      if (!motivo) throw httpError('Saltear niveles de recapado requiere un motivo.', 400, 'reason');
+      return true;
+    }
+    return false;
   }
 
   async correctData(db, tireId, data, actor = null) {
@@ -342,9 +454,9 @@ class TireService {
     // El guard va ACÁ y no veinte líneas más abajo: ahí ya se había leído original.orderNumber
     // (TypeError y 500 en vez de este 404) y, peor, ya se había reservado un número de
     // comprobante que quedaba quemado por una corrección que nunca se pudo intentar.
-    if (!original) throw httpError('Entrada de historial no encontrada', 404);
+    if (!original || original.anulada) throw httpError('Entrada de historial no encontrada', 404);
 
-    const history = await db.History.find({ tire: tire._id }).sort({ date: 1 });
+    const history = await db.History.find({ tire: tire._id, ...SIN_ANULADAS }).sort({ date: 1 });
     const originalOrder = original.orderNumber;
     const correctionOrder = updates.form.orderNumber;
 
@@ -462,7 +574,7 @@ class TireService {
     };
 
     await db.History.create(newEntry);
-    const updatedHistory = await db.History.find({ tire: tireId }).sort({ date: 1 });
+    const updatedHistory = await db.History.find({ tire: tireId, ...SIN_ANULADAS }).sort({ date: 1 });
     const finalState = recalculateTireState(updatedHistory);
     // Si el vehículo efectivo cambió, updateTireFromState limpia la posición (N6).
     updateTireFromState(tire, finalState); // Aplicar estado final
@@ -483,9 +595,9 @@ class TireService {
     const { orderNumber } = formData;
 
     const tire = await this.getDocById(db, tireId);
-    const history = await db.History.find({ tire: tire._id }).sort({ date: 1 });
+    const history = await db.History.find({ tire: tire._id, ...SIN_ANULADAS }).sort({ date: 1 });
     const original = await db.History.findById(historyId).populate('vehicle').populate('corrects');
-    if (!original) throw httpError('Entrada de historial no encontrada', 404);
+    if (!original || original.anulada) throw httpError('Entrada de historial no encontrada', 404);
 
     // Definir razones
     const reasonOriginal = `Deshecho en la orden N°${orderNumber}`;
@@ -545,7 +657,7 @@ class TireService {
     await db.History.create(newEntry);
 
     // Recalcular estado final. Sin vehículo (o con otro) la posición se limpia (S7).
-    const updatedHistory = await db.History.find({ tire: tireId }).sort({ date: 1 });
+    const updatedHistory = await db.History.find({ tire: tireId, ...SIN_ANULADAS }).sort({ date: 1 });
     const finalState = recalculateTireState(updatedHistory);
     updateTireFromState(tire, finalState);
 
@@ -581,6 +693,9 @@ class TireService {
       flag: true,
       editedFields: ['Deshacer asignación'],
       vehicle: null, // Desasignar
+      // De qué vehículo y posición se bajó (igual que unassignVehicle).
+      fromVehicle: idOf(original.vehicle) ?? idOf(tire.vehicle),
+      position: original.position ?? tire.position ?? null,
       // No incluimos kmAlta ni kmBaja para que queden como null/undefined
       km: 0,
       status: tire.status,

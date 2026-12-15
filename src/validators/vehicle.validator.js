@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { KM_MAX } from './tire.validator.js';
 
 // Un eje: 'simple' (2 cubiertas), 'dual' (4) o 'moto' (rueda única, 1).
 const axleItemSchema = z.object({
@@ -58,4 +59,15 @@ export const updateVehicleTiresSchema = z.object({
 // haya decidido (t145).
 export const updateVehicleServiceSchema = z.object({
   outOfService: z.boolean({ required_error: 'outOfService es obligatorio', invalid_type_error: 'outOfService tiene que ser true o false' }),
+});
+
+// PATCH /vehicles/:id/kilometers: mismas cotas que el kilometraje de una cubierta. El motivo es
+// opcional acá: solo se exige al BAJAR los km, y eso lo decide el controller (depende del rol).
+export const updateVehicleKmSchema = z.object({
+  kilometers: z
+    .number({ error: 'Los km tienen que ser un número' })
+    .int('Los km tienen que ser un número entero')
+    .min(0, 'Los km no pueden ser negativos')
+    .max(KM_MAX, `Los km no pueden superar los ${KM_MAX.toLocaleString('es-AR')} km`),
+  reason: z.string().trim().max(300).optional(),
 });

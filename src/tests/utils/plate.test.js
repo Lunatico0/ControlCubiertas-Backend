@@ -1,4 +1,4 @@
-import { normalizePlate, plateMatcher, PLATE_FORMATS_AR, assertValidPlate, isValidPlate } from '../../utils/plate.js';
+import { normalizePlate, plateMatcher, plateSearchRegex, PLATE_FORMATS_AR, assertValidPlate, isValidPlate } from '../../utils/plate.js';
 
 // t138 de la auditoría de QA del operario. Reproducido DOBLE:
 //
@@ -107,5 +107,27 @@ describe('assertValidPlate (guard de las mutaciones)', () => {
 
   it('rechaza la patente vacía', () => {
     expect(() => assertValidPlate('', PLATE_FORMATS_AR)).toThrow();
+  });
+});
+
+// S10: la búsqueda parcial (sin anclar) tolera separadores y mayúsculas del texto tal como se ve.
+describe('plateSearchRegex (búsqueda parcial de patente)', () => {
+  it('encuentra la canónica con el texto como se ve', () => {
+    expect(plateSearchRegex('ab 123 cd').test('AB123CD')).toBe(true);
+    expect(plateSearchRegex('AB-123-CD').test('AB123CD')).toBe(true);
+  });
+  it('matchea parcial, sin anclar', () => {
+    expect(plateSearchRegex('ab 12').test('AB123CD')).toBe(true);
+    expect(plateSearchRegex('B123').test('AB123CD')).toBe(true);
+  });
+  it('tolera filas legacy guardadas con separador', () => {
+    expect(plateSearchRegex('abc301').test('ABC-301')).toBe(true);
+  });
+  it('no matchea otra patente', () => {
+    expect(plateSearchRegex('ab 124').test('AB123CD')).toBe(false);
+  });
+  it('sin caracteres significativos devuelve null', () => {
+    expect(plateSearchRegex(' - ')).toBeNull();
+    expect(plateSearchRegex('')).toBeNull();
   });
 });

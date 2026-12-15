@@ -139,7 +139,8 @@ describe('deshacer una desasignación (N5)', () => {
     const otra = await crearCubierta();
     await montar(tire, veh, 'E1-D');
     await desmontar(tire);
-    await montar(otra, veh, 'E1-D');
+    // El vehículo ya registró 5000 km al desmontar: montar con un odómetro menor se rechaza.
+    await montar(otra, veh, 'E1-D', 5000);
     const desas = await db.History.findOne({ tire: tire._id, type: 'Desasignación' });
 
     const antes = await numeroActual();
