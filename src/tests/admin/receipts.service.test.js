@@ -60,6 +60,19 @@ describe('receipts.service (histórico de comprobantes del tenant)', () => {
     expect((await getTenantReceipts('tenant_receipts', { q: 'ab123' })).items.map((c) => c.numero)).toEqual(['0001-00000002']);
   });
 
+  it('el usuario sale del autor guardado (user.name) y, si no hay, del legacy editedBy', async () => {
+    const { Tire, History } = getTenantDb('tenant_receipts_autor').models;
+    const t = await Tire.create({ status: 'Nueva', code: 7, brand: 'Fate', pattern: 'F1', size: '295/80 R22.5', serialNumber: 'FA-7' });
+    await History.create({ tire: t._id, type: 'Alta', receiptNumber: '0001-00000010', date: new Date('2026-04-01'), user: { id: 'u1', name: 'Carla Gómez' } });
+    await History.create({ tire: t._id, type: 'Estado', receiptNumber: '0001-00000011', date: new Date('2026-04-02'), editedBy: 'legacy' });
+    await History.create({ tire: t._id, type: 'Estado', receiptNumber: '0001-00000012', date: new Date('2026-04-03'), user: { id: 'u2' } });
+    const { items } = await getTenantReceipts('tenant_receipts_autor');
+    const por = Object.fromEntries(items.map((c) => [c.numero, c.usuario]));
+    expect(por['0001-00000010']).toBe('Carla Gómez');
+    expect(por['0001-00000011']).toBe('legacy');
+    expect(por['0001-00000012']).toBeNull();
+  });
+
   it('pagina los resultados', async () => {
     const p1 = await getTenantReceipts('tenant_receipts', { page: 1, limit: 2 });
     expect(p1.items).toHaveLength(2);
