@@ -68,7 +68,8 @@ export async function getTenantReceipts(dbName, { q = '', type = '', page = 1, l
     kmBaja: h.kmBaja ?? null,
     status: h.status || null,
     orden: h.orderNumber || null,
-    usuario: h.editedBy || null,
+    // Autor: snapshot que guarda cada movimiento nuevo (user.name); editedBy es el campo legacy.
+    usuario: h.user?.name || h.editedBy || null,
     // Para reconstruir el comprobante en la reimpresión (correcciones incluidas).
     flag: !!h.flag,
     reason: h.reason || null,
