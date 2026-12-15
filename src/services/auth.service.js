@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { httpError } from '../utils/httpError.js';
+import { generateRecoveryCode, normalizeRecoveryCode } from '../utils/recoveryCode.js';
 import { esPlantillaDemo, demoVencido, crearTenantDemo, purgarDemosVencidos } from './demo.service.js';
 
 const ACCESS_TTL = '15m';
@@ -25,7 +26,45 @@ export const verifyAccessToken = (token) =>
 export const verifyRefreshToken = (token) =>
   jwt.verify(token, process.env.JWT_REFRESH_SECRET);
 
+// Token de recuperación de contraseña: secreto DERIVADO y distinto de los de acceso y refresh,
+// así un resetToken nunca pasa por access ni refresh token, y viceversa. Vive 10 minutos y es
+// de un solo uso (lleva el tokenVersion, que el reset incrementa).
+const RESET_TTL = '10m';
+const RESET_PURPOSE = 'password-reset';
+const resetSecret = () => `${process.env.JWT_ACCESS_SECRET}:password-reset`;
+
+export const signResetToken = (payload) =>
+  jwt.sign({ ...payload, purpose: RESET_PURPOSE }, resetSecret(), { expiresIn: RESET_TTL });
+
+export const verifyResetToken = (token) => {
+  const claims = jwt.verify(token, resetSecret());
+  if (claims.purpose !== RESET_PURPOSE) throw new Error('purpose inválido');
+  return claims;
+};
+
 const INVALID = 'Credenciales inválidas';
+const RECOVER_INVALID = 'Email o código de recuperación incorrectos';
+const RESET_INVALID = 'El pedido de recuperación venció o ya se usó. Empezá de nuevo.';
+const RECOVERY_COST = 10;
+
+// Hash de relleno: cuando no hay usuario o no tiene código se compara igual contra esto, para
+// que la respuesta no tarde distinto y no delate si el email existe.
+let dummyHash;
+const getDummyHash = () => (dummyHash ??= bcrypt.hash(generateRecoveryCode(), RECOVERY_COST));
+
+// Genera un código nuevo, deja su hash en el user (sin save) y devuelve el claro.
+// Reemplaza al anterior: el viejo deja de valer.
+const asignarCodigoRecuperacion = async (user) => {
+  const code = generateRecoveryCode();
+  user.recoveryCodeHash = await bcrypt.hash(normalizeRecoveryCode(code), RECOVERY_COST);
+  user.recoveryCodeCreatedAt = new Date();
+  return code;
+};
+
+// Una sesión es DEMO si su tenant es la plantilla o un clon efímero. En sesiones demo el userId
+// es el de la plantilla (compartido por todos los visitantes): no se genera ni se muestra un
+// código sobre esa cuenta.
+const esTenantDemo = (tenant) => esPlantillaDemo(tenant) || !!tenant?.demoOf;
 
 // tokenVersion de un usuario ya guardado. Los documentos creados antes de que el campo
 // existiera no lo traen: cuentan como 0, igual que los refresh tokens emitidos sin `tv`.
@@ -150,6 +189,12 @@ export async function changePassword({ User, Tenant }, userId, currentPassword, 
   user.passwordHash = await hashPassword(newPassword);
   user.mustChangePassword = false;
   bumpTokenVersion(user); // corta las sesiones abiertas con la contraseña anterior
+  // Primer ingreso (o usuario viejo) sin código de recuperación: se genera uno y se devuelve.
+  // Si ya tenía no se toca. Las sesiones demo no generan (la cuenta es la de la plantilla).
+  let recoveryCode;
+  if (!user.recoveryCodeHash && !esTenantDemo(await Tenant.findById(user.tenantId))) {
+    recoveryCode = await asignarCodigoRecuperacion(user);
+  }
   await user.save();
 
   // El tenant se relee DESPUÉS de guardar: si quedó inactivo entremedio, la contraseña ya
@@ -161,7 +206,73 @@ export async function changePassword({ User, Tenant }, userId, currentPassword, 
   return {
     accessToken: signAccessToken(claims),
     refreshToken: signRefreshToken({ userId: claims.userId, tv: versionOf(user) }),
+    ...(recoveryCode ? { recoveryCode } : {}),
   };
+}
+
+// Recuperación por código personal (sin mail). Cualquier falla responde 400 con el MISMO mensaje
+// y sin revelar si el usuario existe; cuando no hay usuario o código se compara igual contra un
+// hash de relleno para no filtrar por tiempo.
+export async function recover({ User, Tenant }, email, recoveryCode) {
+  const user = await User.findOne({ email: String(email ?? '').toLowerCase().trim() });
+  const hash = user?.recoveryCodeHash || (await getDummyHash());
+  const coincide = await bcrypt.compare(normalizeRecoveryCode(recoveryCode), hash);
+
+  if (!user || !user.recoveryCodeHash || !coincide || user.status !== 'active') {
+    throw httpError(RECOVER_INVALID, 400);
+  }
+  const tenant = await Tenant.findById(user.tenantId);
+  if (!tenant || tenant.status !== 'active' || esPlantillaDemo(tenant)) {
+    throw httpError(RECOVER_INVALID, 400);
+  }
+
+  return { resetToken: signResetToken({ userId: user._id.toString(), tv: versionOf(user) }) };
+}
+
+// Canjea el resetToken por una contraseña nueva. El bump de tokenVersion hace al token de un
+// solo uso y corta las sesiones abiertas. El código usado se consume y se entrega uno nuevo.
+// No loguea: el usuario entra después con su contraseña nueva.
+export async function resetPassword({ User }, resetToken, newPassword) {
+  let claims;
+  try {
+    claims = verifyResetToken(resetToken);
+  } catch {
+    throw httpError(RESET_INVALID, 400);
+  }
+  const user = await User.findById(claims.userId);
+  if (!user || user.status !== 'active' || (claims.tv ?? 0) !== versionOf(user)) {
+    throw httpError(RESET_INVALID, 400);
+  }
+
+  user.passwordHash = await hashPassword(newPassword);
+  user.mustChangePassword = false;
+  bumpTokenVersion(user);
+  const recoveryCode = await asignarCodigoRecuperacion(user);
+  await user.save();
+
+  return { message: 'Contraseña actualizada', recoveryCode };
+}
+
+export async function recoveryStatus({ User }, userId) {
+  const user = await User.findById(userId);
+  if (!user) throw httpError('Usuario no encontrado', 400);
+  return { hasRecoveryCode: !!user.recoveryCodeHash, createdAt: user.recoveryCodeCreatedAt ?? null };
+}
+
+// Regenera el código desde la cuenta (pide la contraseña actual). El anterior deja de valer.
+export async function regenerateRecoveryCode({ User, Tenant }, auth, currentPassword) {
+  const tenant = await Tenant.findById(auth.tenantId);
+  if (esTenantDemo(tenant)) throw httpError('No disponible en la demo', 403);
+
+  const user = await User.findById(auth.userId);
+  if (!user) throw httpError('Usuario no encontrado', 400);
+  if (!(await verifyPassword(currentPassword, user.passwordHash))) {
+    throw httpError('La contraseña actual es incorrecta', 400);
+  }
+
+  const recoveryCode = await asignarCodigoRecuperacion(user);
+  await user.save();
+  return { recoveryCode };
 }
 
 // Refresh: valida el refresh token, recarga user + tenant y emite un nuevo access token

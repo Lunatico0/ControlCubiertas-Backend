@@ -5,7 +5,7 @@ import { httpError } from '../utils/httpError.js';
 
 // Gestión de usuarios del tenant (control plane). Toda operación está scopeada al
 // tenantId del admin autenticado: NUNCA se puede leer ni tocar usuarios de otro tenant.
-const PUBLIC = '-passwordHash';
+const PUBLIC = '-passwordHash -recoveryCodeHash';
 
 export async function listUsers(tenantId) {
   const { User } = getControlModels();

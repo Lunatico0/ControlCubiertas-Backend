@@ -18,6 +18,9 @@ export const recalculateTireState = (history) => {
   let currentStatus = null;
   let totalKilometers = 0;
   let lastAssignmentKm = 0;
+  // Sin Alta en el historial (dato cargado por fuera de la app) no hay base para recalcular
+  // estado ni km: quien aplica el estado conserva los del documento.
+  let hasAlta = false;
 
   const sorted = [...history].sort((a, b) => new Date(a.date) - new Date(b.date));
 
@@ -28,6 +31,11 @@ export const recalculateTireState = (history) => {
     switch (entry.type) {
       case 'Alta':
       case 'Corrección-Alta':
+        // Una cubierta usada entra con km: son la base del total, no se pierden al recalcular.
+        hasAlta = true;
+        if (typeof entry.km === 'number' && entry.km > 0) totalKilometers += entry.km;
+        if (entry.status) currentStatus = entry.status;
+        break;
       case 'Estado':
       case 'Corrección-Estado':
         if (entry.status) currentStatus = entry.status;
@@ -60,7 +68,8 @@ export const recalculateTireState = (history) => {
     currentVehicle,
     currentStatus,
     totalKilometers,
-    lastAssignmentKm
+    lastAssignmentKm,
+    hasAlta
   };
 };
 
@@ -76,6 +85,11 @@ export const updateTireFromState = (tireDoc, state) => {
     tireDoc.position = null;
   }
   tireDoc.vehicle = state.currentVehicle;
-  tireDoc.status = state.currentStatus;
-  tireDoc.kilometers = state.totalKilometers;
+  if (state.hasAlta === false) {
+    // Historial sin Alta: el estado y los km del documento son la única fuente confiable.
+    tireDoc.status = state.currentStatus ?? tireDoc.status;
+  } else {
+    tireDoc.status = state.currentStatus;
+    tireDoc.kilometers = state.totalKilometers;
+  }
 };
