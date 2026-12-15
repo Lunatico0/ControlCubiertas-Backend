@@ -8,7 +8,9 @@ export const toCorrectionType = (type) => {
 export const addHistoryEntry = async (History, tireId, data) => {
   await History.create({
     ...data,
-    date: new Date(),
+    // Si el llamador trae una fecha (corrección de datos con fecha manual) se respeta; antes se
+    // pisaba siempre con "ahora" y esa fecha se perdía en silencio.
+    date: data.date ?? new Date(),
     tire: tireId, // Asociar correctamente
   });
 };
@@ -22,7 +24,8 @@ export const recalculateTireState = (history) => {
   // estado ni km: quien aplica el estado conserva los del documento.
   let hasAlta = false;
 
-  const sorted = [...history].sort((a, b) => new Date(a.date) - new Date(b.date));
+  // Las anuladas (Q7) no existen a los efectos del estado.
+  const sorted = history.filter((e) => !e.anulada).sort((a, b) => new Date(a.date) - new Date(b.date));
 
   const correctedIds = new Set(sorted.filter(e => e.corrects).map(e => e.corrects.toString()));
   const validEntries = sorted.filter(entry => !correctedIds.has(entry._id.toString()));
@@ -33,7 +36,10 @@ export const recalculateTireState = (history) => {
       case 'Corrección-Alta':
         // Una cubierta usada entra con km: son la base del total, no se pierden al recalcular.
         hasAlta = true;
-        if (typeof entry.km === 'number' && entry.km > 0) totalKilometers += entry.km;
+        // Una Corrección-Alta SIN `corrects` es la corrección de DATOS (serie, marca...): guarda el
+        // total vigente como foto, no km nuevos. Sumarla duplicaba los km de la Alta original.
+        const soloDatos = entry.type === 'Corrección-Alta' && !entry.corrects;
+        if (!soloDatos && typeof entry.km === 'number' && entry.km > 0) totalKilometers += entry.km;
         if (entry.status) currentStatus = entry.status;
         break;
       case 'Estado':

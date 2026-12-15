@@ -23,6 +23,38 @@ async function assertVehicleUnique(db, { mobile, plate, excludeId }) {
   }
 }
 
+const ROL_ADMIN = 'tenant-admin';
+
+const resumenEjes = (axles) => (axles?.length ? axles.map((a) => a.type).join(', ') : 'sin ejes');
+
+// Bitácora del vehículo. Se escribe DESPUÉS de guardar la operación principal y, si falla, se
+// loguea y se sigue: perder una línea de historial es mejor que tirar abajo (o dejar a medias)
+// un cambio que ya quedó persistido.
+async function registrarHistorial(req, vehicleId, { type, changes = [], reason }) {
+  try {
+    await req.db.VehicleHistory.create({
+      vehicle: vehicleId,
+      type,
+      changes,
+      ...(reason ? { reason } : {}),
+      ...conAutor(actorDe(req)),
+    });
+  } catch (error) {
+    console.error('No se pudo escribir el historial del vehículo:', error.message);
+  }
+}
+
+// Subir o dejar igual: cualquiera. Bajar: solo el admin del tenant, y con motivo.
+function assertPuedeCambiarKm(req, actual, nuevo, reason) {
+  if (nuevo >= actual) return;
+  if (req.auth?.role !== ROL_ADMIN) {
+    throw httpError('Solo un administrador puede bajar los km del vehículo.', 403, 'kilometers');
+  }
+  if (!reason || !reason.trim()) {
+    throw httpError('Para bajar los km hay que indicar un motivo.', 400, 'reason');
+  }
+}
+
 // Modelos vía req.db (inyectado por attachDb). El historial vive en la colección History
 // (no en el doc Tire): por eso usamos addHistoryEntry y NO tire.history.push (Bug 5 resuelto).
 //
@@ -85,10 +117,26 @@ class VehicleController {
         }
       }
 
+      const antesEjes = resumenEjes(vehicle.axles);
+      const antesTipo = vehicle.type ?? null;
+      const antesKm = vehicle.kilometers ?? 0;
+
       vehicle.axles = axles;
-      if (kilometers !== undefined) vehicle.kilometers = kilometers;
+      // Subir los km por acá sigue valiendo; BAJARLOS no: esta vía no lleva motivo, así que el
+      // valor menor se ignora (para bajar está PATCH /:id/kilometers, solo admin y con motivo).
+      const kmCambia = kilometers !== undefined && kilometers > antesKm;
+      if (kmCambia) vehicle.kilometers = kilometers;
       if (type !== undefined) vehicle.type = type;
       await vehicle.save();
+
+      const cambios = [];
+      const despuesEjes = resumenEjes(vehicle.axles);
+      if (antesEjes !== despuesEjes) cambios.push({ field: 'axles', antes: antesEjes, despues: despuesEjes });
+      if (type !== undefined && (type ?? null) !== antesTipo) cambios.push({ field: 'type', antes: antesTipo, despues: type ?? null });
+      if (cambios.length) await registrarHistorial(req, vehicle._id, { type: 'Ejes', changes: cambios });
+      if (kmCambia) {
+        await registrarHistorial(req, vehicle._id, { type: 'Km', changes: [{ field: 'kilometers', antes: antesKm, despues: kilometers }] });
+      }
 
       res.json(vehicle);
     } catch (error) {
@@ -110,9 +158,41 @@ class VehicleController {
     const vehicle = await req.db.Vehicle.findById(req.params.id);
     if (!vehicle) return res.status(404).json({ message: 'Vehículo no encontrado' });
 
+    const antes = Boolean(vehicle.outOfService);
     vehicle.outOfService = outOfService;
     await vehicle.save();
+    if (antes !== outOfService) {
+      await registrarHistorial(req, vehicle._id, {
+        type: 'Servicio',
+        changes: [{ field: 'outOfService', antes, despues: outOfService }],
+      });
+    }
     res.json(vehicle);
+  });
+
+  // Km del vehículo: ver assertPuedeCambiarKm. Igual al actual = 200 sin entrada.
+  setKilometers = asyncHandler(async (req, res) => {
+    const { kilometers, reason } = req.body;
+    const vehicle = req.vehicle;
+    const antes = vehicle.kilometers ?? 0;
+    if (kilometers === antes) return res.json(vehicle);
+
+    assertPuedeCambiarKm(req, antes, kilometers, reason);
+
+    vehicle.kilometers = kilometers;
+    await vehicle.save();
+    await registrarHistorial(req, vehicle._id, {
+      type: 'Km',
+      changes: [{ field: 'kilometers', antes, despues: kilometers }],
+      reason: reason?.trim(),
+    });
+    res.json(vehicle);
+  });
+
+  // Bitácora del vehículo, del más nuevo al más viejo (el _id desempata el mismo milisegundo).
+  getHistory = asyncHandler(async (req, res) => {
+    const entradas = await req.db.VehicleHistory.find({ vehicle: req.vehicle._id }).sort({ date: -1, _id: -1 });
+    res.json(entradas);
   });
 
   // Tipos de vehículo custom del tenant (data-plane). Los presets viven en el front; acá
@@ -188,6 +268,8 @@ class VehicleController {
       const existentes = await req.db.Tire.find({ _id: { $in: tires } }).select('_id');
       newVehicle.tires = existentes.map((t) => t._id);
       await newVehicle.save();
+
+      await registrarHistorial(req, newVehicle._id, { type: 'Alta' });
 
       res.status(201).json(newVehicle);
     } catch (error) {
@@ -318,12 +400,21 @@ class VehicleController {
       // con los ejes: asignarlo sin guard lo dejaba en undefined y cada edición de datos le
       // borraba el tipo al vehículo. `type: null` explícito sí lo limpia. `brand` no admite
       // null ni vacío (el validator lo rechaza con 400): es requerido en el modelo.
+      const nuevos = { mobile, licensePlate: plate };
+      if (brand !== undefined) nuevos.brand = brand;
+      if (type !== undefined) nuevos.type = type ?? null;
+      // Solo los campos que cambian de verdad entran a la bitácora.
+      const cambios = Object.entries(nuevos)
+        .filter(([campo, valor]) => (vehicle[campo] ?? null) !== valor)
+        .map(([field, despues]) => ({ field, antes: vehicle[field] ?? null, despues }));
+
       vehicle.mobile = mobile;
       vehicle.licensePlate = plate;
       if (brand !== undefined) vehicle.brand = brand;
       if (type !== undefined) vehicle.type = type;
 
       const updated = await vehicle.save();
+      if (cambios.length) await registrarHistorial(req, vehicle._id, { type: 'Edición', changes: cambios });
       res.json(updated);
     } catch (error) {
       console.error("Error al actualizar detalles del vehículo:", error.message);

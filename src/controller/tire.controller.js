@@ -26,6 +26,29 @@ async function assertTireCodeUnique(db, code, excludeId) {
   }
 }
 
+const norm = (v) => String(v ?? '').trim().toLowerCase();
+const escaparRegex = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Q1/D7: la serie es única por marca + serie (sin distinguir mayúsculas ni espacios en los
+// extremos) entre las cubiertas que NO están descartadas: una descartada libera su serie. Es un
+// pre-check, sin índice único (hay duplicados históricos que un índice rechazaría de entrada).
+// `excludeId` es la propia cubierta en la corrección de datos.
+async function assertSerieUnica(db, statuses, { brand, serialNumber, excludeId }) {
+  const serie = String(serialNumber ?? '').trim();
+  if (!serie || !String(brand ?? '').trim()) return;
+  const descartados = statuses.filter((s) => s.role === 'discard').map((s) => s.name);
+  const filtro = {
+    serialNumber: new RegExp(`^\\s*${escaparRegex(serie)}\\s*$`, 'i'),
+    status: { $nin: descartados },
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  };
+  const candidatas = await db.Tire.find(filtro).select('brand code');
+  const choque = candidatas.find((t) => norm(t.brand) === norm(brand));
+  if (choque) {
+    throw httpError(`Ya existe una cubierta ${String(choque.brand).trim()} con la serie ${serie} (N° ${choque.code}).`, 400, 'serialNumber');
+  }
+}
+
 class TireController {
   getAll = asyncHandler(async (req, res) => {
     const statuses = await getTenantStatuses(req.auth.tenantId);
@@ -46,6 +69,11 @@ class TireController {
       const bad = await invalidStatus(req.auth.tenantId, req.body.status);
       if (bad) return res.status(400).json({ message: bad });
       await assertTireCodeUnique(req.db, req.body.code);
+      const statuses = await getTenantStatuses(req.auth.tenantId);
+      // Una cubierta que entra ya descartada no ocupa su serie.
+      if (roleOf(statuses, req.body.status) !== 'discard') {
+        await assertSerieUnica(req.db, statuses, { brand: req.body.brand, serialNumber: req.body.serialNumber });
+      }
       const tire = await TireService.createTire(req.db, req.body, actorDe(req));
       // receiptNumber NO es un path del schema, así que hay que sumarlo a mano: serializar el
       // documento pelado lo perdería y el front no tendría con qué imprimir el comprobante.
@@ -63,14 +91,14 @@ class TireController {
 
   updateStatus = asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const { status, orderNumber, receiptNumber } = req.body;
+    const { status, orderNumber, receiptNumber, recapado, costoReal, reason } = req.body;
 
     const bad = await invalidStatus(req.auth.tenantId, status);
     if (bad) return res.status(400).json({ message: bad });
 
     // Los estados viajan al servicio: el guard de cubierta montada (S4) razona por ROL.
     const statuses = await getTenantStatuses(req.auth.tenantId);
-    const result = await TireService.updateTireStatus(req.db, id, status, orderNumber, receiptNumber, statuses, actorDe(req));
+    const result = await TireService.updateTireStatus(req.db, id, status, orderNumber, receiptNumber, statuses, actorDe(req), { recapado, costoReal, reason });
     res.status(200).json({
       message: `Estado actualizado de "${result.previousStatus}" a "${status}".`,
       tire: result.tire,
@@ -119,6 +147,22 @@ class TireController {
     // comprobante o escriba la entrada de corrección. Antes el 400 llegaba del índice único,
     // con el número ya quemado y una "Corrección-Alta" fantasma en el historial.
     await assertTireCodeUnique(req.db, req.body?.form?.code, id);
+
+    // Q1/D7: la marca y la serie que quedarían tras la corrección no pueden chocar con otra
+    // cubierta. Solo se chequea si cambia alguna de las dos: reenviar la propia sin tocarla (el
+    // formulario las manda siempre) no debe trabar una corrección de otro campo.
+    const form = req.body?.form;
+    const actual = req.tire;
+    if (form && actual) {
+      const brand = form.brand || actual.brand;
+      const serialNumber = form.serialNumber || actual.serialNumber;
+      if (norm(brand) !== norm(actual.brand) || norm(serialNumber) !== norm(actual.serialNumber)) {
+        const statuses = await getTenantStatuses(req.auth.tenantId);
+        if (roleOf(statuses, actual.status) !== 'discard') {
+          await assertSerieUnica(req.db, statuses, { brand, serialNumber, excludeId: id });
+        }
+      }
+    }
     const result = await TireService.correctData(req.db, id, req.body, actorDe(req));
     res.status(200).json({ message: 'Corrección registrada con éxito.', ...result });
   });

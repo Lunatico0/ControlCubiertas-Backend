@@ -48,7 +48,7 @@ export function buildVehiclePositions(axles = [], tires = []) {
     const t = byPos.get(p.code);
     return {
       ...p,
-      tire: t ? { _id: String(t._id), code: t.code, status: t.status, brand: t.brand } : null,
+      tire: t ? { _id: String(t._id), code: t.code, status: t.status, brand: t.brand, size: t.size ?? null } : null,
     };
   });
 }

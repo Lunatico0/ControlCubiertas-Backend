@@ -2,6 +2,7 @@ import { getTenantDb } from '../db/tenantConnections.js';
 import { roleOf } from '../utils/statuses.js';
 import { generatePositions } from '../utils/axles.js';
 import { httpError } from '../utils/httpError.js';
+import { SIN_ANULADAS } from '../utils/historyFilters.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -47,7 +48,7 @@ export async function getTenantReports(dbName, statuses, { range } = {}) {
   // Recaps por cubierta: cambios de estado (o su corrección) hacia un rol 'stock'.
   const analizadaIds = analizadas.map((t) => t._id);
   const stockHistory = analizadaIds.length
-    ? await History.find({ tire: { $in: analizadaIds }, type: { $in: ['Estado', 'Corrección-Estado'] } })
+    ? await History.find({ tire: { $in: analizadaIds }, type: { $in: ['Estado', 'Corrección-Estado'] }, ...SIN_ANULADAS })
         .select('tire status')
         .lean()
     : [];
@@ -84,7 +85,7 @@ export async function getTenantReports(dbName, statuses, { range } = {}) {
   // Etapas del ciclo (todo rol menos discard): km promedio de desasignaciones en esa etapa.
   const stageStatuses = statuses.filter((s) => s.role !== 'discard');
   const cutoff = rangeCutoff(range);
-  const stageFilter = { type: { $in: DESASIGNACIONES }, status: { $in: stageStatuses.map((s) => s.name) } };
+  const stageFilter = { type: { $in: DESASIGNACIONES }, status: { $in: stageStatuses.map((s) => s.name) }, ...SIN_ANULADAS };
   if (cutoff) stageFilter.date = { $gte: cutoff };
   const stageHistory = stageStatuses.length ? await History.find(stageFilter).select('status km').lean() : [];
   const kmByStatus = new Map();
@@ -117,7 +118,7 @@ export async function getVehicleReports(dbName, statuses = []) {
   let lvl = 0;
   for (const s of statuses) if (s?.role === 'initial' || s?.role === 'stock') levelOf[s.name] = lvl++;
 
-  const moves = await History.find({ type: { $in: MOVIMIENTOS } })
+  const moves = await History.find({ type: { $in: MOVIMIENTOS }, ...SIN_ANULADAS })
     .select('tire type vehicle kmAlta kmBaja km date')
     .sort({ tire: 1, date: 1 })
     .lean();
@@ -207,7 +208,7 @@ export async function getVehicleWear(dbName, vehicleId, statuses = []) {
   for (const s of statuses) if (s?.role === 'initial' || s?.role === 'stock') levelOf[s.name] = lvl++;
 
   // km por posición: pareo asignación(posición)→desasignación(km) por cubierta, en orden.
-  const moves = await History.find({ type: { $in: MOVIMIENTOS } })
+  const moves = await History.find({ type: { $in: MOVIMIENTOS }, ...SIN_ANULADAS })
     .select('tire type vehicle position kmAlta kmBaja km date')
     .sort({ tire: 1, date: 1 })
     .lean();

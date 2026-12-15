@@ -1,5 +1,15 @@
 import mongoose from "mongoose";
 
+// Datos de "en recapadora" (Q2): viajan con la cubierta mientras está en el rol 'recap'. No hay
+// estado nuevo: el estado sigue siendo el de rol recap, esto es solo el detalle del envío.
+const recapadoSchema = new mongoose.Schema({
+  proveedor: String,
+  enviadaEl: Date,
+  costoEstimado: Number,
+  costoReal: Number,
+  terminadaEl: Date,
+}, { _id: false });
+
 export const tireSchema = new mongoose.Schema({
   // Sin enum fijo: los estados válidos son configurables por tenant (tenant.stockStatuses).
   // La pertenencia se valida dinámicamente en la capa de servicio (ver tire.controller).
@@ -15,7 +25,8 @@ export const tireSchema = new mongoose.Schema({
   kilometers: { type: Number, default: 0 },
   vehicle: { type: mongoose.Schema.Types.ObjectId, ref: 'Vehicle' },
   // Posición en el eje cuando está montada (código de slot: E1-I, E2-DE, …). null en depósito.
-  position: { type: String, default: null }
+  position: { type: String, default: null },
+  recapado: { type: recapadoSchema, default: undefined }
 }, {
   timestamps: true
 });

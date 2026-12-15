@@ -1,10 +1,14 @@
 import { getTenantDb } from '../db/tenantConnections.js';
+import { plateSearchRegex } from '../utils/plate.js';
+import { SIN_ANULADAS } from '../utils/historyFilters.js';
 
 // Los comprobantes no son una colección propia: cada movimiento (History) lleva un
 // receiptNumber. El histórico = los movimientos que emitieron comprobante (número real).
 const NO_RECEIPT = '0000-00000000';
 
 const escaparRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const vehiculoItem = (v) => (v ? { id: String(v._id), licensePlate: v.licensePlate, mobile: v.mobile ?? null, brand: v.brand ?? null, type: v.type ?? null } : null);
 
 // Histórico de comprobantes del tenant, listo para la tabla del panel y para reimprimir.
 // Lee el data plane vía getTenantDb (patrón de stats.service; las rutas admin no tienen attachDb).
@@ -17,7 +21,7 @@ const escaparRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export async function getTenantReceipts(dbName, { q = '', type = '', page = 1, limit = 20 } = {}) {
   const { History, Tire, Vehicle } = getTenantDb(dbName).models;
 
-  const filter = { receiptNumber: { $ne: NO_RECEIPT } };
+  const filter = { receiptNumber: { $ne: NO_RECEIPT }, ...SIN_ANULADAS };
   // `type` viene de req.query: el parser qs de Express convierte ?type[$ne]=Alta en un objeto
   // que Mongoose aceptaría como operador. Sólo un string entra al filtro.
   if (typeof type === 'string' && type.trim()) filter.type = type.trim();
@@ -25,17 +29,20 @@ export async function getTenantReceipts(dbName, { q = '', type = '', page = 1, l
   if (q && String(q).trim()) {
     const needle = String(q).trim();
     const rx = new RegExp(escaparRegex(needle), 'i');
+    // La patente se busca normalizada ("ab 123 cd" encuentra "AB123CD"); el resto, con el texto crudo.
+    const plateRx = plateSearchRegex(needle) || rx;
     const codigo = Number(needle);
 
     const [tires, vehicles] = await Promise.all([
       Tire.find(Number.isNaN(codigo) ? { serialNumber: rx } : { code: codigo }).select('_id').lean(),
-      Vehicle.find({ licensePlate: rx }).select('_id').lean(),
+      Vehicle.find({ licensePlate: plateRx }).select('_id').lean(),
     ]);
 
+    const ids = vehicles.map((v) => v._id);
     filter.$or = [
       { receiptNumber: rx },
       ...(tires.length ? [{ tire: { $in: tires.map((t) => t._id) } }] : []),
-      ...(vehicles.length ? [{ vehicle: { $in: vehicles.map((v) => v._id) } }] : []),
+      ...(vehicles.length ? [{ vehicle: { $in: ids } }, { fromVehicle: { $in: ids } }] : []),
     ];
   }
 
@@ -44,11 +51,12 @@ export async function getTenantReceipts(dbName, { q = '', type = '', page = 1, l
 
   const [rows, total] = await Promise.all([
     History.find(filter)
-      .sort({ date: -1 })
+      .sort({ date: -1, _id: -1 })
       .skip((p - 1) * l)
       .limit(l)
       .populate('tire', 'code brand size serialNumber pattern')
-      .populate('vehicle', 'licensePlate mobile')
+      .populate('vehicle', 'licensePlate mobile brand type')
+      .populate('fromVehicle', 'licensePlate mobile brand type')
       .lean(),
     History.countDocuments(filter),
   ]);
@@ -63,6 +71,10 @@ export async function getTenantReceipts(dbName, { q = '', type = '', page = 1, l
       : null,
     patente: h.vehicle?.licensePlate || null,
     movil: h.vehicle?.mobile || null,
+    vehicle: vehiculoItem(h.vehicle),
+    // Desasignación: vehículo del que se bajó (vehicle viene null).
+    fromVehicle: vehiculoItem(h.fromVehicle),
+    position: h.position || null,
     km: h.km ?? null,
     kmAlta: h.kmAlta ?? null,
     kmBaja: h.kmBaja ?? null,
