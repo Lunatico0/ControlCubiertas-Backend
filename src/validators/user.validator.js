@@ -74,3 +74,17 @@ export const loginSchema = z.object({
 export const refreshSchema = z.object({
   refreshToken: z.string().min(1, 'refreshToken requerido'),
 });
+
+export const recoverSchema = z.object({
+  email: z.string().min(1, 'Ingresá tu email'),
+  recoveryCode: z.string().min(1, 'Ingresá tu código de recuperación'),
+});
+
+export const resetPasswordSchema = z.object({
+  resetToken: z.string().min(1, 'resetToken requerido'),
+  newPassword: z.string().min(6),
+});
+
+export const recoveryCodeSchema = z.object({
+  currentPassword: z.string().min(1, 'Ingresá tu contraseña actual'),
+});

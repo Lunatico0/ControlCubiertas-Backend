@@ -25,8 +25,27 @@ class AuthController {
   changePassword = asyncHandler(async (req, res) => {
     // Los tokens devueltos reemplazan a los de la sesión actual: el cambio de contraseña
     // invalida los refresh vivos del usuario, este incluido.
-    const tokens = await authService.changePassword(getControlModels(), req.auth.userId, req.body.currentPassword, req.body.newPassword);
-    res.json({ message: 'Contraseña actualizada', ...tokens });
+    // Si el usuario no tenía código de recuperación, el resultado trae además `recoveryCode`.
+    const result = await authService.changePassword(getControlModels(), req.auth.userId, req.body.currentPassword, req.body.newPassword);
+    res.json({ message: 'Contraseña actualizada', ...result });
+  });
+
+  recover = asyncHandler(async (req, res) => {
+    const { email, recoveryCode } = req.body;
+    res.json(await authService.recover(getControlModels(), email, recoveryCode));
+  });
+
+  resetPassword = asyncHandler(async (req, res) => {
+    const { resetToken, newPassword } = req.body;
+    res.json(await authService.resetPassword(getControlModels(), resetToken, newPassword));
+  });
+
+  recoveryStatus = asyncHandler(async (req, res) => {
+    res.json(await authService.recoveryStatus(getControlModels(), req.auth.userId));
+  });
+
+  regenerateRecoveryCode = asyncHandler(async (req, res) => {
+    res.json(await authService.regenerateRecoveryCode(getControlModels(), req.auth, req.body.currentPassword));
   });
 }
 

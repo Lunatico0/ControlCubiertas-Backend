@@ -16,6 +16,10 @@ export const userSchema = new mongoose.Schema(
     // admin). El refresh token lleva el valor con el que se emitió: si no coincide con el
     // actual, refresh() lo rechaza. Es lo que corta las sesiones vivas de un password robado.
     tokenVersion: { type: Number, default: 0 },
+    // Código de recuperación de contraseña (sin proveedor de mail). Solo se guarda el bcrypt del
+    // código normalizado; el código en claro se muestra una vez. NUNCA se devuelve al cliente.
+    recoveryCodeHash: { type: String },
+    recoveryCodeCreatedAt: { type: Date },
   },
   { timestamps: true }
 );

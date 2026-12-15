@@ -16,13 +16,19 @@ const numero = (valor, porDefecto) => {
   return Number.isFinite(n) && n > 0 ? n : porDefecto;
 };
 
-export const loginRateLimit = rateLimit({
-  windowMs: numero(process.env.LOGIN_RATE_WINDOW_MS, 15 * 60 * 1000),
-  limit: numero(process.env.LOGIN_RATE_LIMIT, 10),
-  skipSuccessfulRequests: true,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  // Mensaje genérico: no distingue si el usuario existe ni cuántos intentos quedan.
-  handler: (req, res) =>
-    res.status(429).json({ message: 'Demasiados intentos fallidos. Esperá unos minutos y volvé a probar.' }),
-});
+// Una instancia por endpoint: cada una lleva su propio contador, así los fallos de recuperación
+// no gastan el cupo del login (ni al revés). Misma config de env para las dos.
+const crearLimitador = () =>
+  rateLimit({
+    windowMs: numero(process.env.LOGIN_RATE_WINDOW_MS, 15 * 60 * 1000),
+    limit: numero(process.env.LOGIN_RATE_LIMIT, 10),
+    skipSuccessfulRequests: true,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    // Mensaje genérico: no distingue si el usuario existe ni cuántos intentos quedan.
+    handler: (req, res) =>
+      res.status(429).json({ message: 'Demasiados intentos fallidos. Esperá unos minutos y volvé a probar.' }),
+  });
+
+export const loginRateLimit = crearLimitador();
+export const recoverRateLimit = crearLimitador();
