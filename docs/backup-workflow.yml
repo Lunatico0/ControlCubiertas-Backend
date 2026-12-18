@@ -1,12 +1,17 @@
 # Workflow del backup diario. Vive en el repo PRIVADO Lunatico0/tireops-backups
-# (.github/workflows/backup.yml), no en este: los datos de los clientes no pueden estar en un repo público.
+# (.github/workflows/backup-incremental.yml), no en este: los datos de los clientes no pueden estar en un repo público.
 # El código (scripts/backup.js) se baja de este repo, que es público y no lleva secretos.
-name: backup
+name: backup-incremental
 
 on:
   schedule:
     - cron: '17 6 * * *' # 03:17 en Argentina
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Correr aunque ya haya backup de hoy (sale un diff encima del full)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write # releases
@@ -39,6 +44,7 @@ jobs:
 
       - name: Ya hay backup de hoy?
         id: hoy
+        if: ${{ !inputs.force }}
         run: |
           d=$(date -u +%F)
           if gh release list --limit 200 --json tagName -q '.[].tagName' | grep -qE "^bk-$d-(full|diff)$"; then
