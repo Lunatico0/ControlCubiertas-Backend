@@ -77,9 +77,14 @@ async function poseedoresActivos(User, tenantId) {
   return activos.filter((u) => effectivePermissions(u).includes(KEY_PERMISSION));
 }
 
-export async function listUsers(tenantId) {
-  const { User } = getControlModels();
-  const users = await User.find({ tenantId }).select(PUBLIC).sort({ createdAt: 1 }).lean();
+// En un tenant demo efímero los usuarios NO viven en el clon sino en la plantilla (el login clona
+// config y datos, no usuarios): sin este caso la pantalla Usuarios salía vacía. El visitante
+// ve solo su propia cuenta, nunca las de la plantilla.
+export async function listUsers(tenantId, actorUserId) {
+  const { User, Tenant } = getControlModels();
+  const tenant = actorUserId ? await Tenant.findById(tenantId).select('demoOf').lean() : null;
+  const filtro = tenant?.demoOf ? { _id: actorUserId } : { tenantId };
+  const users = await User.find(filtro).select(PUBLIC).sort({ createdAt: 1 }).lean();
   return users.map(publico);
 }
 
