@@ -1,0 +1,83 @@
+# Workflow del backup diario. Vive en el repo PRIVADO Lunatico0/tireops-backups
+# (.github/workflows/backup.yml), no en este: los datos de los clientes no pueden estar en un repo público.
+# El código (scripts/backup.js) se baja de este repo, que es público y no lleva secretos.
+name: backup
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # 03:17 en Argentina
+  workflow_dispatch:
+
+permissions:
+  contents: write # releases
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Lunatico0/ControlCubiertas-Backend
+          ref: main
+          path: backend
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Dependencias
+        working-directory: backend
+        run: npm ci --omit=dev --ignore-scripts
+
+      - name: Ya hay backup de hoy?
+        id: hoy
+        run: |
+          d=$(date -u +%F)
+          if gh release list --limit 200 --json tagName -q '.[].tagName' | grep -qE "^bk-$d-(full|diff)$"; then
+            echo "Ya existe un backup de $d, no se repite."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Estado anterior
+        if: steps.hoy.outputs.skip != 'true'
+        run: |
+          mkdir -p out
+          gh release download state -p state.tobk -D out || echo "Sin estado previo: sale un full."
+
+      - name: Backup
+        if: steps.hoy.outputs.skip != 'true'
+        id: bk
+        working-directory: backend
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          CONTROL_PLANE_URI: ${{ secrets.CONTROL_PLANE_URI }}
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
+        run: |
+          node scripts/backup.js --out ../out | tee ../backup.log
+          echo "tag=$(grep '^TAG=' ../backup.log | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar backup y estado
+        if: steps.hoy.outputs.skip != 'true'
+        run: |
+          gh release create "${{ steps.bk.outputs.tag }}" "out/${{ steps.bk.outputs.tag }}.tobk" \
+            --title "${{ steps.bk.outputs.tag }}" --notes "Backup cifrado de TireOps"
+          if gh release view state >/dev/null 2>&1; then
+            gh release upload state out/state.tobk --clobber
+          else
+            gh release create state out/state.tobk --title state --notes "Estado del último backup (cifrado)"
+          fi
+
+      - name: Retención (4 semanas)
+        if: steps.hoy.outputs.skip != 'true'
+        run: |
+          gh release list --limit 300 --json tagName -q '.[].tagName' \
+            | node backend/scripts/backup-retention.js 28 \
+            | xargs -r -n1 gh release delete --cleanup-tag -y
