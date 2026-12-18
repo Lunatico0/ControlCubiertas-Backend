@@ -35,6 +35,19 @@ describe('userAdmin.service (gestión de usuarios del tenant)', () => {
     expect(users[0].passwordHash).toBeUndefined();
   });
 
+  it('listUsers en un tenant demo efímero devuelve al visitante (sus usuarios viven en la plantilla)', async () => {
+    const { User, Tenant } = getControlModels();
+    const plantilla = await Tenant.create({ name: 'Plantilla', dbName: 'tenant_plantilla_adm', isDemoTemplate: true });
+    const visitante = await User.create({ email: 'demo@plantilla.com', passwordHash: await hashPassword('x'), tenantId: plantilla._id, role: 'tenant-admin' });
+    await User.create({ email: 'otro@plantilla.com', passwordHash: await hashPassword('x'), tenantId: plantilla._id, role: 'operator' });
+    const clon = await Tenant.create({ name: 'Plantilla', dbName: 'tenant_demo_adm1', demoOf: plantilla._id, demoExpiresAt: new Date(Date.now() + 3600_000) });
+
+    const users = await listUsers(clon._id, visitante._id);
+    expect(users).toHaveLength(1);
+    expect(users[0].email).toBe('demo@plantilla.com');
+    expect(users[0].passwordHash).toBeUndefined();
+  });
+
   it('createUser crea con password temporal, rol y mustChangePassword=true', async () => {
     const { user, tempPassword } = await createUser(tenantA._id, actor, { email: 'Op@A.com', name: 'Op A', role: 'operator' });
     expect(tempPassword).toBeTruthy();
