@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getControlModels } from '../db/controlPlane.js';
+import { httpError } from '../utils/httpError.js';
 import { getTenantDb, dropTenantDb, listDatabaseNames } from '../db/tenantConnections.js';
 
 // Demo de producto: un tenant EFÍMERO por visitante.
@@ -36,6 +37,14 @@ const CONFIG_COPIABLE = [
 // tener que remapear nada.
 const COLECCIONES = ['Vehicle', 'Tire', 'History', 'ReceiptCounter', 'VehicleType'];
 
+// Tope de demos vivas a la vez. Cada una es una base clonada en el cluster: sin tope, un loop de
+// logins la llena. Se cambia con DEMO_MAX_ACTIVAS; un valor inválido cae al default.
+const CUPO_DEFAULT = 60;
+export const cupoDemoMaximo = () => {
+  const n = Number.parseInt(process.env.DEMO_MAX_ACTIVAS, 10);
+  return Number.isInteger(n) && n > 0 ? n : CUPO_DEFAULT;
+};
+
 const nombreDbDemo = () => `tenant_demo_${crypto.randomBytes(6).toString('hex')}`;
 // Forma EXACTA de lo que genera nombreDbDemo. La red de seguridad de la purga solo toca bases
 // con este nombre: ninguna base de un cliente real puede matchear.
@@ -53,6 +62,12 @@ export const demoVencido = (tenant) =>
 // Crea el tenant descartable del visitante a partir de la plantilla.
 export async function crearTenantDemo(plantilla) {
   const { Tenant } = getControlModels();
+
+  const activas = await Tenant.countDocuments({ demoOf: { $ne: null }, demoExpiresAt: { $gt: new Date() } });
+  if (activas >= cupoDemoMaximo()) {
+    throw httpError('La demo tiene mucha demanda en este momento. Probá de nuevo en unos minutos.', 503);
+  }
+
   const dbName = nombreDbDemo();
 
   const config = {};
