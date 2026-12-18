@@ -30,7 +30,7 @@ function responderError(res, error) {
 
 class AdminController {
   listUsers = asyncHandler(async (req, res) => {
-    res.json(await userAdmin.listUsers(req.auth.tenantId));
+    res.json(await userAdmin.listUsers(req.auth.tenantId, req.auth.userId));
   });
 
   async createUser(req, res) {
