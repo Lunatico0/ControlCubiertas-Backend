@@ -279,8 +279,8 @@ describe('el hash del código no se expone', () => {
     const users = await listUsers(tenant._id);
     expect(users.length).toBeGreaterThan(0);
     for (const u of users) {
-      expect(u.toObject().recoveryCodeHash).toBeUndefined();
-      expect(u.toObject().passwordHash).toBeUndefined();
+      expect(u.recoveryCodeHash).toBeUndefined();
+      expect(u.passwordHash).toBeUndefined();
     }
   });
 

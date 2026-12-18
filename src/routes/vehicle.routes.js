@@ -1,4 +1,5 @@
 import express from 'express';
+import { requirePermission } from '../middleware/auth.middleware.js';
 import VehicleController from '../controller/vehicle.controller.js';
 import { validateVehicleExists } from '../middleware/vehicleExists.js';
 import vehicleController from '../controller/vehicle.controller.js';
@@ -29,12 +30,12 @@ const router = express.Router();
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/', VehicleController.getAll);
+router.get('/', requirePermission('vehicles.view'), VehicleController.getAll);
 
 // Tipos de vehículo custom del tenant. DEBEN declararse ANTES de GET '/:id' (sino
 // '/types' es capturado como :id="types").
-router.get('/types', VehicleController.listVehicleTypes);
-router.post('/types', validate(createVehicleTypeSchema), VehicleController.createVehicleType);
+router.get('/types', requirePermission('vehicles.view'), VehicleController.listVehicleTypes);
+router.post('/types', requirePermission('vehicles.create'), validate(createVehicleTypeSchema), VehicleController.createVehicleType);
 
 /**
  * @swagger
@@ -63,7 +64,7 @@ router.post('/types', validate(createVehicleTypeSchema), VehicleController.creat
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/:id', validateVehicleExists, VehicleController.getById);
+router.get('/:id', requirePermission('vehicles.view'), validateVehicleExists, VehicleController.getById);
 
 /**
  * @swagger
@@ -84,7 +85,7 @@ router.get('/:id', validateVehicleExists, VehicleController.getById);
  *       404:
  *         description: Vehículo no encontrado
  */
-router.get('/:id/positions', VehicleController.getPositions);
+router.get('/:id/positions', requirePermission('vehicles.view'), VehicleController.getPositions);
 
 /**
  * @swagger
@@ -106,7 +107,7 @@ router.get('/:id/positions', VehicleController.getPositions);
  *       404:
  *         description: Vehículo no encontrado
  */
-router.patch('/:id/axles', validate(updateAxlesSchema), VehicleController.updateAxles);
+router.patch('/:id/axles', requirePermission('vehicles.edit'), validate(updateAxlesSchema), VehicleController.updateAxles);
 
 /**
  * @swagger
@@ -156,7 +157,7 @@ router.patch('/:id/axles', validate(updateAxlesSchema), VehicleController.update
  *       403:
  *         description: Solo un administrador puede bajar los km
  */
-router.patch('/:id/kilometers', validate(updateVehicleKmSchema), validateVehicleExists, VehicleController.setKilometers);
+router.patch('/:id/kilometers', requirePermission('vehicles.km'), validate(updateVehicleKmSchema), validateVehicleExists, VehicleController.setKilometers);
 
 /**
  * @swagger
@@ -170,9 +171,9 @@ router.patch('/:id/kilometers', validate(updateVehicleKmSchema), validateVehicle
  *       404:
  *         description: Vehículo no encontrado
  */
-router.get('/:id/history', validateVehicleExists, VehicleController.getHistory);
+router.get('/:id/history', requirePermission('vehicles.view'), validateVehicleExists, VehicleController.getHistory);
 
-router.patch('/:id/service', validate(updateVehicleServiceSchema), VehicleController.setService);
+router.patch('/:id/service', requirePermission('vehicles.km'), validate(updateVehicleServiceSchema), VehicleController.setService);
 
 /**
  * @swagger
@@ -229,7 +230,7 @@ router.patch('/:id/service', validate(updateVehicleServiceSchema), VehicleContro
  *                   items:
  *                     $ref: '#/components/schemas/Tire'
  */
-router.post('/', validate(createVehicleSchema), VehicleController.create);
+router.post('/', requirePermission('vehicles.create'), validate(createVehicleSchema), VehicleController.create);
 
 /**
  * @swagger
@@ -302,7 +303,7 @@ router.post('/', validate(createVehicleSchema), VehicleController.create);
  *                 message:
  *                   type: string
  */
-router.put('/details/:id', validate(updateVehicleDetailsSchema), validateVehicleExists, vehicleController.updateDetails);
+router.put('/details/:id', requirePermission('vehicles.edit'), validate(updateVehicleDetailsSchema), validateVehicleExists, vehicleController.updateDetails);
 
 /**
  * @swagger
@@ -360,6 +361,6 @@ router.put('/details/:id', validate(updateVehicleDetailsSchema), validateVehicle
  *       404:
  *         description: Vehículo no encontrado
  */
-router.put('/:id', validate(updateVehicleTiresSchema), validateVehicleExists, VehicleController.update);
+router.put('/:id', requirePermission('tires.mount'), validate(updateVehicleTiresSchema), validateVehicleExists, VehicleController.update);
 
 export default router;

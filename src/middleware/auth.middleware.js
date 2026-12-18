@@ -1,5 +1,6 @@
 import { verifyAccessToken } from '../services/auth.service.js';
 import { getControlModels } from '../db/controlPlane.js';
+import { effectivePermissions } from '../utils/permissions.js';
 
 // Verifica el Bearer token y deja req.auth = { userId, tenantId, dbName, role, name, mcp? }.
 // En fase 03, attachDb usará req.auth.dbName para resolver la conexión del tenant.
@@ -40,6 +41,20 @@ export async function requireActiveTenant(req, res, next) {
     if (req.auth.dbName && tenant.dbName && req.auth.dbName !== tenant.dbName) {
       return res.status(403).json({ message: 'Tu sesión ya no es válida. Volvé a iniciar sesión.', code: 'TENANT_INACTIVE' });
     }
+    // Permisos: SIEMPRE de la base, nunca del token (un permiso quitado rige en la siguiente
+    // request, y un token viejo no resucita lo que ya no se tiene). Un usuario desactivado o
+    // borrado con el token todavía vivo se corta acá con 401 USER_INACTIVE.
+    const { User } = getControlModels();
+    // No se compara user.tenantId con el del token a propósito: en una sesión demo el token lleva
+    // el tenant EFÍMERO pero el usuario es el de la plantilla (ver auth.service).
+    const user = await User.findById(req.auth.userId).select('status role permissions').lean();
+    if (!user || user.status !== 'active') {
+      return res.status(401).json({ message: 'Tu usuario ya no está activo. Volvé a iniciar sesión.', code: 'USER_INACTIVE' });
+    }
+    const permissions = effectivePermissions(user);
+    req.auth.permissions = permissions;
+    const set = new Set(permissions);
+    req.can = (key) => set.has(key);
     // Clave temporal sin cambiar (claim `mcp`, ver buildClaims). Va DESPUÉS de los chequeos
     // del tenant: una empresa caída cierra la sesión, y eso pesa más que el cambio pendiente.
     // /api/auth/change-password no pasa por acá, así que el cambio sigue disponible. El
@@ -56,12 +71,20 @@ export async function requireActiveTenant(req, res, next) {
   }
 }
 
-// RBAC: exige que req.auth.role esté entre los permitidos. Usar después de authenticate.
-export function requireRole(...roles) {
+const FORBIDDEN = { message: 'No tenés permiso para esta acción', code: 'FORBIDDEN' };
+
+// Exige UN permiso. Usar después de requireActiveTenant (que arma req.can desde la base).
+export function requirePermission(key) {
   return (req, res, next) => {
-    if (!req.auth || !roles.includes(req.auth.role)) {
-      return res.status(403).json({ message: 'No autorizado para esta acción' });
-    }
+    if (typeof req.can !== 'function' || !req.can(key)) return res.status(403).json(FORBIDDEN);
+    next();
+  };
+}
+
+// Exige al menos UNO de los permisos de la lista.
+export function requireAnyPermission(...keys) {
+  return (req, res, next) => {
+    if (typeof req.can !== 'function' || !keys.some((k) => req.can(k))) return res.status(403).json(FORBIDDEN);
     next();
   };
 }

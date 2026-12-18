@@ -22,6 +22,10 @@ class AuthController {
     }
   }
 
+  me = asyncHandler(async (req, res) => {
+    res.json(await authService.me(getControlModels(), req.auth));
+  });
+
   changePassword = asyncHandler(async (req, res) => {
     // Los tokens devueltos reemplazan a los de la sesión actual: el cambio de contraseña
     // invalida los refresh vivos del usuario, este incluido.

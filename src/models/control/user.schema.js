@@ -10,6 +10,10 @@ export const userSchema = new mongoose.Schema(
     name: { type: String },
     tenantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Tenant', required: true },
     role: { type: String, enum: ['tenant-admin', 'operator'], default: 'operator' },
+    // Permisos individuales (claves de utils/permissions.js). Es la verdad cuando existe, aunque
+    // sea vacía. Sin el campo (documento viejo, aún sin migrar) se resuelve por `role`. `role`
+    // queda como valor calculado para los clientes viejos: la llave (users.permissions) decide.
+    permissions: { type: [String], default: undefined },
     status: { type: String, enum: ['active', 'inactive'], default: 'active' },
     mustChangePassword: { type: Boolean, default: false },
     // Se incrementa en cada cambio de contraseña (voluntario, de primer ingreso o reset del

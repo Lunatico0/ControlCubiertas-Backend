@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { httpError } from '../utils/httpError.js';
 import { generateRecoveryCode, normalizeRecoveryCode } from '../utils/recoveryCode.js';
+import { effectivePermissions, roleFromPermissions } from '../utils/permissions.js';
 import { esPlantillaDemo, demoVencido, crearTenantDemo, purgarDemosVencidos } from './demo.service.js';
 
 const ACCESS_TTL = '15m';
@@ -80,6 +81,8 @@ export const bumpTokenVersion = (user) => {
 // Claims firmados en el access token: tenantId + dbName + role, así el middleware resuelve
 // el tenant sin tocar el control plane en cada request. Compartido por login, refresh y
 // cambio de contraseña.
+//  - `role`: valor CALCULADO desde los permisos (la llave decide), para los clientes viejos. Los
+//    permisos NO viajan en el token: se leen de la base en cada request (requireActiveTenant).
 //  - `name`: autor de los movimientos (utils/actor.js). Sin nombre cargado cae al email, que
 //    siempre existe. Un cambio de nombre se ve al próximo refresh.
 //  - `mcp`: el usuario tiene que cambiar la contraseña antes de operar. requireActiveTenant
@@ -89,10 +92,25 @@ const buildClaims = (user, tenant) => ({
   userId: user._id.toString(),
   tenantId: tenant._id.toString(),
   dbName: tenant.dbName,
-  role: user.role,
+  role: roleFromPermissions(effectivePermissions(user)),
   name: user.name?.trim() || user.email,
   ...(user.mustChangePassword ? { mcp: true } : {}),
 });
+
+// Usuario que ven los clientes: permisos efectivos (un doc viejo se resuelve por su rol) y el
+// role calculado. Lo comparten login, refresh, cambio de contraseña y GET /api/auth/me.
+const userPublico = (user, tenantId) => {
+  const permissions = effectivePermissions(user);
+  return {
+    id: user._id,
+    email: user.email,
+    name: user.name,
+    role: roleFromPermissions(permissions),
+    permissions,
+    tenantId,
+    mustChangePassword: user.mustChangePassword,
+  };
+};
 
 // Tenant contra el que se firma la sesión.
 //
@@ -152,14 +170,7 @@ export async function login({ User, Tenant }, email, password) {
   return {
     accessToken: signAccessToken(claims),
     refreshToken: signRefreshToken({ userId: claims.userId, tv: versionOf(user), ...(demoTenantId ? { demoTenantId } : {}) }),
-    user: {
-      id: user._id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      tenantId: tenant._id,
-      mustChangePassword: user.mustChangePassword,
-    },
+    user: userPublico(user, tenant._id),
   };
 }
 
@@ -206,6 +217,7 @@ export async function changePassword({ User, Tenant }, userId, currentPassword, 
   return {
     accessToken: signAccessToken(claims),
     refreshToken: signRefreshToken({ userId: claims.userId, tv: versionOf(user) }),
+    user: userPublico(user, tenant._id),
     ...(recoveryCode ? { recoveryCode } : {}),
   };
 }
@@ -287,5 +299,14 @@ export async function refresh({ User, Tenant }, refreshToken) {
   const tenant = await tenantDeRefresh(Tenant, user, demoTenantId);
 
   const claims = buildClaims(user, tenant);
-  return { accessToken: signAccessToken(claims) };
+  return { accessToken: signAccessToken(claims), user: userPublico(user, tenant._id) };
+}
+
+// GET /api/auth/me: el usuario con sus permisos FRESCOS de la base (el front lo pide al abrir la
+// app y al volver a la pestaña para enterarse de un cambio sin reloguear). El tenantId es el de
+// la sesión (en la demo es el clon efímero, no el de la plantilla).
+export async function me({ User }, auth) {
+  const user = await User.findById(auth.userId);
+  if (!user || user.status !== 'active') throw httpError('Tu usuario ya no está activo.', 401, undefined, 'USER_INACTIVE');
+  return userPublico(user, auth.tenantId);
 }

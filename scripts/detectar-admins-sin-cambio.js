@@ -1,3 +1,7 @@
+// NOTA permisos por usuario: "tenant-admin" acá es el campo role, que desde ese cambio es un valor
+// calculado (la llave decide) y puede faltar en documentos sin migrar. Sigue sirviendo para el
+// alcance de esta auditoría puntual (admins históricos creados por provisionTenant).
+//
 // M8 (auditoría 26/10, hallazgo A3): lista los tenant-admin que siguen con la contraseña con
 // la que se los aprovisionó.
 //

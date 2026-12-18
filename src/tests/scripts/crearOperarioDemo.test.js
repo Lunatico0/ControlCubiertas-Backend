@@ -1,3 +1,4 @@
+import { LEGACY_ROLE_PERMISSIONS } from '../../utils/permissions.js';
 import { planOperarioDemo, crearOperarioDemo, OPERARIO_DEMO } from '../../../scripts/crear-operario-demo.js';
 
 // El recuadro del login demo ofrece un operario que no existía en el control plane. El script
@@ -13,6 +14,7 @@ describe('planOperarioDemo', () => {
     expect(p.crea).toBe(true);
     expect(p.usuario).toEqual({
       email: 'operario@andescargo.com', name: OPERARIO_DEMO.name, role: 'operator',
+      permissions: LEGACY_ROLE_PERMISSIONS.operator,
       tenantId: 't1', status: 'active', mustChangePassword: false,
     });
   });

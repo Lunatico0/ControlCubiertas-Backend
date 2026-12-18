@@ -1,4 +1,5 @@
 import express from 'express';
+import { requirePermission } from '../middleware/auth.middleware.js';
 import { checkOrderExists } from '../controller/order.controller.js';
 
 const router = express.Router();
@@ -38,6 +39,6 @@ const router = express.Router();
  *       500:
  *         description: Error del servidor
  */
-router.get('/check/:formattedOrder', checkOrderExists);
+router.get('/check/:formattedOrder', requirePermission('tires.view'), checkOrderExists);
 
 export default router;

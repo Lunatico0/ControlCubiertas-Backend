@@ -3,6 +3,7 @@ import { getControlModels } from '../db/controlPlane.js';
 import { getTenantDb } from '../db/tenantConnections.js';
 import { hashPassword } from './auth.service.js';
 import { httpError } from '../utils/httpError.js';
+import { ALL_PERMISSIONS } from '../utils/permissions.js';
 
 // "Cliente Uno" -> "tenant_cliente_uno"
 export function slugifyDbName(name) {
@@ -48,6 +49,8 @@ export async function provisionTenant({ name, adminEmail, adminName, password, p
     passwordHash: await hashPassword(tempPassword),
     tenantId: tenant._id,
     role: 'tenant-admin',
+    // El primer usuario nace con TODOS los permisos (incluida la llave), ya persistidos.
+    permissions: [...ALL_PERMISSIONS],
     mustChangePassword,
   });
 

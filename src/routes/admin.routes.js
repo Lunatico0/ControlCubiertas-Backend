@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { purgarDemosVencidos } from '../services/demo.service.js';
 import AdminController from '../controller/admin.controller.js';
-import { authenticate, requireRole, requireActiveTenant } from '../middleware/auth.middleware.js';
+import { authenticate, requireActiveTenant, requirePermission } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.js';
 import { createUserSchema, setUserStatusSchema, updateUserSchema, updateCompanySchema } from '../validators/user.validator.js';
 
@@ -41,21 +41,37 @@ router.all('/demo/purge', async (req, res, next) => {
   }
 });
 
-// Todo el panel es admin-only y opera sobre el control plane (NO usa attachDb).
-router.use(authenticate, requireActiveTenant, requireRole('tenant-admin'));
+// El panel opera sobre el control plane (NO usa attachDb) y cada endpoint exige SU permiso.
+router.use(authenticate, requireActiveTenant);
 
-router.get('/users', (req, res, next) => AdminController.listUsers(req, res, next));
-router.post('/users', validate(createUserSchema), (req, res, next) => AdminController.createUser(req, res, next));
-router.patch('/users/:id/status', validate(setUserStatusSchema), (req, res, next) => AdminController.setUserStatus(req, res, next));
-router.patch('/users/:id', validate(updateUserSchema), (req, res, next) => AdminController.updateUser(req, res, next));
-router.post('/users/:id/reset-password', (req, res, next) => AdminController.resetPassword(req, res, next));
+// PATCH /company mezcla dos permisos: receiptDesign (diseño del comprobante) pide receipts.design y
+// todo lo demás (datos, estados, formatos) pide company.edit. Se decide por las claves del body
+// crudo, ANTES de validar. Un body solo con receiptDesign alcanza con receipts.design; si trae
+// otras claves (o ninguna) hace falta company.edit, y con receiptDesign además también el otro.
+function requireCompanyEdit(req, res, next) {
+  const claves = Object.keys(req.body && typeof req.body === 'object' ? req.body : {});
+  const trae = (k) => claves.includes(k);
+  const necesarios = new Set();
+  if (trae('receiptDesign')) necesarios.add('receipts.design');
+  if (claves.some((k) => k !== 'receiptDesign') || claves.length === 0) necesarios.add('company.edit');
+  for (const k of necesarios) {
+    if (!req.can(k)) return res.status(403).json({ message: 'No tenés permiso para esta acción', code: 'FORBIDDEN' });
+  }
+  next();
+}
 
-router.get('/summary', (req, res, next) => AdminController.summary(req, res, next));
-router.get('/receipts', (req, res, next) => AdminController.receipts(req, res, next));
-router.get('/reports', (req, res, next) => AdminController.reports(req, res, next));
-router.get('/reports/vehicles', (req, res, next) => AdminController.vehicleReports(req, res, next));
-router.get('/reports/vehicles/:id/wear', (req, res, next) => AdminController.vehicleWear(req, res, next));
-router.get('/company', (req, res, next) => AdminController.getCompany(req, res, next));
-router.patch('/company', validate(updateCompanySchema), (req, res, next) => AdminController.updateCompany(req, res, next));
+router.get('/users', requirePermission('users.view'), (req, res, next) => AdminController.listUsers(req, res, next));
+router.post('/users', requirePermission('users.manage'), validate(createUserSchema), (req, res, next) => AdminController.createUser(req, res, next));
+router.patch('/users/:id/status', requirePermission('users.manage'), validate(setUserStatusSchema), (req, res, next) => AdminController.setUserStatus(req, res, next));
+router.patch('/users/:id', requirePermission('users.manage'), validate(updateUserSchema), (req, res, next) => AdminController.updateUser(req, res, next));
+router.post('/users/:id/reset-password', requirePermission('users.manage'), (req, res, next) => AdminController.resetPassword(req, res, next));
+
+router.get('/summary', requirePermission('reports.view'), (req, res, next) => AdminController.summary(req, res, next));
+router.get('/receipts', requirePermission('receipts.list'), (req, res, next) => AdminController.receipts(req, res, next));
+router.get('/reports', requirePermission('reports.view'), (req, res, next) => AdminController.reports(req, res, next));
+router.get('/reports/vehicles', requirePermission('reports.view'), (req, res, next) => AdminController.vehicleReports(req, res, next));
+router.get('/reports/vehicles/:id/wear', requirePermission('reports.view'), (req, res, next) => AdminController.vehicleWear(req, res, next));
+router.get('/company', requirePermission('company.view'), (req, res, next) => AdminController.getCompany(req, res, next));
+router.patch('/company', requireCompanyEdit, validate(updateCompanySchema), (req, res, next) => AdminController.updateCompany(req, res, next));
 
 export default router;

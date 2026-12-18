@@ -57,6 +57,6 @@ describe('PATCH /api/admin/users/:id — edición de usuario', () => {
       .send({ role: 'operator' });
 
     expect(res.status).toBe(400);
-    expect(res.body.message).toMatch(/administrador|admin/i);
+    expect(res.body.message).toMatch(/llave/i);
   });
 });
