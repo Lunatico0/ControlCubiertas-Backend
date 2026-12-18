@@ -62,7 +62,8 @@ describe('PATCH /api/vehicles/:id/kilometers', () => {
     const res = await patchKm(v._id, operador, { kilometers: 10 });
     expect(res.status).toBe(403);
     expect(res.body.field).toBe('kilometers');
-    expect(res.body.message).toBe('Solo un administrador puede bajar los km del vehículo.');
+    expect(res.body.code).toBe('FORBIDDEN');
+    expect(res.body.message).toBe('No tenés permiso para bajar los km del vehículo.');
   });
 
   it('un admin sin motivo: 400 en reason', async () => {

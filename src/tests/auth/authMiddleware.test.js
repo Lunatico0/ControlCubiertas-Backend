@@ -1,4 +1,4 @@
-import { authenticate, requireRole } from '../../middleware/auth.middleware.js';
+import { authenticate } from '../../middleware/auth.middleware.js';
 import { signAccessToken } from '../../services/auth.service.js';
 
 beforeAll(() => {
@@ -37,21 +37,5 @@ describe('authenticate', () => {
     expect(nexted).toBe(true);
     expect(req.auth.dbName).toBe('db');
     expect(req.auth.role).toBe('tenant-admin');
-  });
-});
-
-describe('requireRole', () => {
-  it('bloquea un rol no permitido (403)', () => {
-    const res = mockRes();
-    let nexted = false;
-    requireRole('tenant-admin')({ auth: { role: 'operator' } }, res, () => { nexted = true; });
-    expect(res.statusCode).toBe(403);
-    expect(nexted).toBe(false);
-  });
-
-  it('deja pasar un rol permitido', () => {
-    let nexted = false;
-    requireRole('tenant-admin', 'operator')({ auth: { role: 'operator' } }, mockRes(), () => { nexted = true; });
-    expect(nexted).toBe(true);
   });
 });

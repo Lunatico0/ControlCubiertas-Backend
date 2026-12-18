@@ -1,4 +1,6 @@
 import express from 'express';
+import { requirePermission } from '../middleware/auth.middleware.js';
+import { requireStatusPermission } from '../middleware/tireStatusPermission.js';
 import TireController from '../controller/tire.controller.js';
 import { validateTireExists } from '../middleware/tireExists.js';
 import { validate } from '../middleware/validate.js';
@@ -36,7 +38,7 @@ const router = express.Router();
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/', TireController.getAll);
+router.get('/', requirePermission('tires.view'), TireController.getAll);
 
 /**
  * @swagger
@@ -58,7 +60,7 @@ router.get('/', TireController.getAll);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/next-number', TireController.getNextReceiptNumber);
+router.get('/next-number', requirePermission('tires.view'), TireController.getNextReceiptNumber);
 
 /**
  * @swagger
@@ -95,7 +97,7 @@ router.get('/next-number', TireController.getNextReceiptNumber);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.get('/:id', validateTireExists, TireController.getById);
+router.get('/:id', requirePermission('tires.view'), validateTireExists, TireController.getById);
 
 /**
  * @swagger
@@ -151,7 +153,7 @@ router.get('/:id', validateTireExists, TireController.getById);
  *             schema:
  *               $ref: '#/components/schemas/Error'
  */
-router.post('/', validate(createTireSchema), TireController.create);
+router.post('/', requirePermission('tires.create'), validate(createTireSchema), TireController.create);
 
 /**
  * @swagger
@@ -197,7 +199,7 @@ router.post('/', validate(createTireSchema), TireController.create);
  *       500:
  *         description: Error del servidor
  */
-router.patch('/:id/status', validate(updateTireStatusSchema), validateTireExists, TireController.updateStatus);
+router.patch('/:id/status', validate(updateTireStatusSchema), validateTireExists, requireStatusPermission, TireController.updateStatus);
 
 /**
  * @swagger
@@ -247,7 +249,7 @@ router.patch('/:id/status', validate(updateTireStatusSchema), validateTireExists
  *       404:
  *         description: Cubierta no encontrada
  */
-router.patch('/:id/assign', validate(assignTireSchema), validateTireExists, TireController.assignVehicle);
+router.patch('/:id/assign', requirePermission('tires.mount'), validate(assignTireSchema), validateTireExists, TireController.assignVehicle);
 
 /**
  * @swagger
@@ -299,7 +301,7 @@ router.patch('/:id/assign', validate(assignTireSchema), validateTireExists, Tire
  *       404:
  *         description: Cubierta no encontrada
  */
-router.patch('/:id/unassign', validate(unassignTireSchema), validateTireExists, TireController.unassignVehicle);
+router.patch('/:id/unassign', requirePermission('tires.mount'), validate(unassignTireSchema), validateTireExists, TireController.unassignVehicle);
 
 /**
  * @swagger
@@ -361,7 +363,7 @@ router.patch('/:id/unassign', validate(unassignTireSchema), validateTireExists, 
  *       404:
  *         description: Cubierta no encontrada
  */
-router.patch('/:id/correct', validate(correctTireSchema), validateTireExists, TireController.correctData);
+router.patch('/:id/correct', requirePermission('tires.edit'), validate(correctTireSchema), validateTireExists, TireController.correctData);
 
 /**
  * @swagger
@@ -427,7 +429,7 @@ router.patch('/:id/correct', validate(correctTireSchema), validateTireExists, Ti
  *       404:
  *         description: Cubierta o entrada de historial no encontrada
  */
-router.patch('/:id/history/:historyId', validate(correctHistorySchema), validateTireExists, TireController.updateHistory);
+router.patch('/:id/history/:historyId', requirePermission('tires.correct'), validate(correctHistorySchema), validateTireExists, TireController.updateHistory);
 
 /**
  * @swagger
@@ -478,6 +480,6 @@ router.patch('/:id/history/:historyId', validate(correctHistorySchema), validate
  *       404:
  *         description: Cubierta o entrada de historial no encontrada
  */
-router.post('/:id/history/:historyId/undo', validate(undoHistorySchema), validateTireExists, TireController.undoHistoryEntry);
+router.post('/:id/history/:historyId/undo', requirePermission('tires.correct'), validate(undoHistorySchema), validateTireExists, TireController.undoHistoryEntry);
 
 export default router;

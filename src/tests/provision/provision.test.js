@@ -3,6 +3,7 @@ import { connectControlPlane, getControlModels, closeControlPlane } from '../../
 import { initBaseConnection, getTenantDb, closeAll } from '../../db/tenantConnections.js';
 import { provisionTenant } from '../../services/provision.service.js';
 import { login, verifyAccessToken } from '../../services/auth.service.js';
+import { ALL_PERMISSIONS } from '../../utils/permissions.js';
 
 describe('provisionTenant', () => {
   let mongod;
@@ -33,6 +34,10 @@ describe('provisionTenant', () => {
     expect(r.dbName).toBe('tenant_cliente_uno');
     expect(r.tenant.status).toBe('active');
     expect(r.user.role).toBe('tenant-admin');
+    // El primer usuario nace con los 22 permisos ya persistidos (no por derivacion de rol).
+    const guardado = await getControlModels().User.findById(r.user._id).lean();
+    expect(guardado.permissions).toEqual(ALL_PERMISSIONS);
+    expect(guardado.permissions).toHaveLength(22);
 
     // el admin puede loguearse (auth end-to-end)
     const loginRes = await login(getControlModels(), 'admin@uno.com', 'temp123');

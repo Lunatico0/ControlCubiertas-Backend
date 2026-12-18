@@ -18,6 +18,8 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { LEGACY_ROLE_PERMISSIONS } from '../src/utils/permissions.js';
+
 export const OPERARIO_DEMO = { email: 'operario@andescargo.com', name: 'Operario Demo', password: 'tireops' };
 
 const id = (v) => (v == null ? '' : String(v));
@@ -41,6 +43,8 @@ export function planOperarioDemo(tenant, existente) {
       email: OPERARIO_DEMO.email,
       name: OPERARIO_DEMO.name,
       role: 'operator',
+      // Los mismos permisos que tenía el operario de siempre (lo que muestra la demo).
+      permissions: [...LEGACY_ROLE_PERMISSIONS.operator],
       tenantId: tenant._id,
       status: 'active',
       mustChangePassword: false,

@@ -3,7 +3,11 @@ import { z } from 'zod';
 export const createUserSchema = z.object({
   email: z.string().email(),
   name: z.string().optional(),
+  // Legacy: los clientes viejos mandan role; el servicio lo traduce a permisos.
   role: z.enum(['tenant-admin', 'operator']).optional(),
+  // Las claves se validan contra el catálogo en el servicio (400 con el motivo). Tiene que estar
+  // declarado acá: validate() reemplaza req.body y Zod strippea lo que no conoce.
+  permissions: z.array(z.string()).optional(),
 });
 
 export const setUserStatusSchema = z.object({
@@ -14,9 +18,10 @@ export const updateUserSchema = z
   .object({
     name: z.string().min(1).optional(),
     role: z.enum(['operator', 'tenant-admin']).optional(),
+    permissions: z.array(z.string()).optional(),
   })
-  .refine((data) => data.name !== undefined || data.role !== undefined, {
-    message: 'Debe enviar al menos un campo para actualizar (name o role)',
+  .refine((data) => data.name !== undefined || data.role !== undefined || data.permissions !== undefined, {
+    message: 'Debe enviar al menos un campo para actualizar (name, role o permissions)',
   });
 
 export const changePasswordSchema = z.object({

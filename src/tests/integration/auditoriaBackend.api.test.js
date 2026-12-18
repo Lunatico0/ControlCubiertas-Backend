@@ -281,15 +281,16 @@ describe('getTenantReceipts: paginación en Mongo y filtro seguro (t23, t24)', (
 describe('requireActiveTenant revalida el dbName del token (t25)', () => {
   let app;
   let tenant;
+  let adminId;
 
   beforeAll(async () => {
     app = await cargarApp();
     const { Tenant, User } = getControlModels();
     tenant = await Tenant.create({ name: 'Cutover', dbName: 'tenant_cutover_nuevo' });
-    await User.create({
+    adminId = (await User.create({
       email: 'cutover@test.com', passwordHash: await hashPassword('pass'),
       tenantId: tenant._id, role: 'tenant-admin',
-    });
+    }))._id;
   });
 
   it('rechaza con 403 TENANT_INACTIVE un token cuyo dbName ya no coincide', async () => {
@@ -303,8 +304,9 @@ describe('requireActiveTenant revalida el dbName del token (t25)', () => {
   });
 
   it('deja pasar el token cuyo dbName coincide', async () => {
+    // requireActiveTenant ahora también lee al usuario: el token lleva un userId real.
     const token = signAccessToken({
-      userId: String(tenant._id), tenantId: String(tenant._id),
+      userId: String(adminId), tenantId: String(tenant._id),
       dbName: 'tenant_cutover_nuevo', role: 'tenant-admin',
     });
     const res = await request(app).get('/api/tires').set('Authorization', `Bearer ${token}`);

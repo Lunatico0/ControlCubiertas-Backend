@@ -204,6 +204,7 @@ app.use((err, req, res, next) => {
   res.status(status).json({
     message: status >= 500 ? 'Error interno del servidor. Volvé a intentar en unos minutos.' : err.message || 'Error interno',
     ...(err.field ? { field: err.field } : {}),
+    ...(status < 500 && typeof err.code === 'string' ? { code: err.code } : {}),
   });
 });
 

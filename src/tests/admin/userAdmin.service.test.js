@@ -2,6 +2,10 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { connectControlPlane, getControlModels, closeControlPlane } from '../../db/controlPlane.js';
 import { listUsers, createUser, setUserStatus, resetPassword } from '../../services/userAdmin.service.js';
 import { hashPassword, verifyPassword } from '../../services/auth.service.js';
+import { ALL_PERMISSIONS } from '../../utils/permissions.js';
+
+// Quien hace el cambio: con la llave (todos los permisos).
+const actor = { userId: 'x', permissions: [...ALL_PERMISSIONS] };
 
 describe('userAdmin.service (gestión de usuarios del tenant)', () => {
   let mongod;
@@ -32,7 +36,7 @@ describe('userAdmin.service (gestión de usuarios del tenant)', () => {
   });
 
   it('createUser crea con password temporal, rol y mustChangePassword=true', async () => {
-    const { user, tempPassword } = await createUser(tenantA._id, { email: 'Op@A.com', name: 'Op A', role: 'operator' });
+    const { user, tempPassword } = await createUser(tenantA._id, actor, { email: 'Op@A.com', name: 'Op A', role: 'operator' });
     expect(tempPassword).toBeTruthy();
     expect(user.email).toBe('op@a.com');
     expect(user.role).toBe('operator');
@@ -41,7 +45,7 @@ describe('userAdmin.service (gestión de usuarios del tenant)', () => {
   });
 
   it('createUser rechaza email duplicado', async () => {
-    await expect(createUser(tenantA._id, { email: 'op@a.com', role: 'operator' })).rejects.toThrow();
+    await expect(createUser(tenantA._id, actor, { email: 'op@a.com', role: 'operator' })).rejects.toThrow();
   });
 
   it('setUserStatus desactiva un operativo', async () => {

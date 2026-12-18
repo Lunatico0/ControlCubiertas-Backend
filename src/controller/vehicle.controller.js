@@ -23,8 +23,6 @@ async function assertVehicleUnique(db, { mobile, plate, excludeId }) {
   }
 }
 
-const ROL_ADMIN = 'tenant-admin';
-
 const resumenEjes = (axles) => (axles?.length ? axles.map((a) => a.type).join(', ') : 'sin ejes');
 
 // Bitácora del vehículo. Se escribe DESPUÉS de guardar la operación principal y, si falla, se
@@ -44,11 +42,12 @@ async function registrarHistorial(req, vehicleId, { type, changes = [], reason }
   }
 }
 
-// Subir o dejar igual: cualquiera. Bajar: solo el admin del tenant, y con motivo.
+// Subir o dejar igual: alcanza con vehicles.km (lo exige la ruta). Bajar: además vehicles.kmDown,
+// y con motivo.
 function assertPuedeCambiarKm(req, actual, nuevo, reason) {
   if (nuevo >= actual) return;
-  if (req.auth?.role !== ROL_ADMIN) {
-    throw httpError('Solo un administrador puede bajar los km del vehículo.', 403, 'kilometers');
+  if (!req.can('vehicles.kmDown')) {
+    throw httpError('No tenés permiso para bajar los km del vehículo.', 403, 'kilometers', 'FORBIDDEN');
   }
   if (!reason || !reason.trim()) {
     throw httpError('Para bajar los km hay que indicar un motivo.', 400, 'reason');
